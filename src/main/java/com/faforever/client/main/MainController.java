@@ -434,6 +434,15 @@ public class MainController implements Controller<Node> {
       mainWindowPrefs.setWidth(DEFAULT_WIDTH);
       mainWindowPrefs.setHeight(DEFAULT_HEIGHT);
     }
+    // Never restore bigger than the screen it goes on (a size saved on a larger display, or while the window was
+    // drifting off screen, made it open larger than the screen); then setWindowPosition keeps it on that screen.
+    javafx.geometry.Rectangle2D visual = restoreScreen(mainWindowPrefs).getVisualBounds();
+    if (mainWindowPrefs.getWidth() > visual.getWidth() || mainWindowPrefs.getHeight() > visual.getHeight()) {
+      mainWindowPrefs.setWidth((int) Math.min(mainWindowPrefs.getWidth(), Math.floor(visual.getWidth() * 0.9)));
+      mainWindowPrefs.setHeight((int) Math.min(mainWindowPrefs.getHeight(), Math.floor(visual.getHeight() * 0.9)));
+      mainWindowPrefs.setX(visual.getMinX() + (visual.getWidth() - mainWindowPrefs.getWidth()) / 2);
+      mainWindowPrefs.setY(visual.getMinY() + (visual.getHeight() - mainWindowPrefs.getHeight()) / 2);
+    }
     int width = mainWindowPrefs.getWidth();
     int height = mainWindowPrefs.getHeight();
 
@@ -481,9 +490,18 @@ public class MainController implements Controller<Node> {
     if (screensForRectangle.isEmpty()) {
       JavaFxUtil.centerOnScreen(stage);
     } else {
-      stage.setX(x);
-      stage.setY(y);
+      // Keep the whole window, and so its title bar, inside the screen's usable area (below the macOS menu bar)
+      javafx.geometry.Rectangle2D visual = screensForRectangle.get(0).getVisualBounds();
+      stage.setX(Math.max(visual.getMinX(), Math.min(x, visual.getMaxX() - Math.min(width, visual.getWidth()))));
+      stage.setY(Math.max(visual.getMinY(), Math.min(y, visual.getMaxY() - Math.min(height, visual.getHeight()))));
     }
+  }
+
+  /** The screen a restored window goes on: the one holding its saved bounds, else the primary screen. */
+  private static Screen restoreScreen(WindowPrefs prefs) {
+    ObservableList<Screen> screens = Screen.getScreensForRectangle(prefs.getX(), prefs.getY(), Math.max(1, prefs.getWidth()),
+        Math.max(1, prefs.getHeight()));
+    return screens.isEmpty() ? Screen.getPrimary() : screens.get(0);
   }
 
   private void enterLoggedOutState() {
