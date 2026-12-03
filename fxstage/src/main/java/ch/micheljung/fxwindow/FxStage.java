@@ -35,6 +35,20 @@ public interface FxStage {
 
   Stage getStage();
 
+  /** Whether the window is maximised. On macOS this is fxstage's own maximise (see WindowController). */
+  default boolean isWindowMaximized() {
+    return getStage().isMaximized();
+  }
+
+  /** Maximises or restores the window; on macOS without JavaFX's native zoom, which misbehaves on undecorated stages. */
+  default void setWindowMaximized(boolean maximized) {
+    getStage().setMaximized(maximized);
+  }
+
+  default javafx.beans.value.ObservableBooleanValue windowMaximizedProperty() {
+    return getStage().maximizedProperty();
+  }
+
   /**
    * Returns a new builder that creates a new stage. Changes will be applied as soon as you call {@link
    * StageConfigurer#apply() apply()}.

@@ -456,27 +456,27 @@ public class MainController implements Controller<Node> {
     enterLoggedOutState();
 
     JavaFxUtil.assertApplicationThread();
-    stage.setMaximized(mainWindowPrefs.getMaximized());
-    if (!stage.isMaximized()) {
-      // macOS: a TRANSPARENT (undecorated) stage shown while its scene is still empty ignores the size set
-      // before show() and collapses to its 10x10 minimum. Apply the size again now that the content is in,
-      // and once more after the first pulse in case the native window resizes late.
+    // Restore the saved window bounds first (they are also what "restore" returns to), then maximise if it was.
+    boolean maximizedAtStart = mainWindowPrefs.getMaximized();
+    // macOS: a TRANSPARENT (undecorated) stage shown while its scene is still empty ignores the size set
+    // before show() and collapses to its 10x10 minimum. Apply the size again now that the content is in,
+    // and once more after the first pulse in case the native window resizes late.
+    stage.setWidth(width);
+    stage.setHeight(height);
+    setWindowPosition(stage, mainWindowPrefs);
+    javafx.application.Platform.runLater(() -> {
+      // JavaFX may already believe the stage is width x height while the native window is not, in which
+      // case setting the same value is a no-op; change it and back so the native window really resizes.
+      stage.setWidth(width - 1);
+      stage.setHeight(height - 1);
       stage.setWidth(width);
       stage.setHeight(height);
       setWindowPosition(stage, mainWindowPrefs);
-      javafx.application.Platform.runLater(() -> {
-        if (!stage.isMaximized()) {
-          // JavaFX may already believe the stage is width x height while the native window is not, in which
-          // case setting the same value is a no-op; change it and back so the native window really resizes.
-          stage.setWidth(width - 1);
-          stage.setHeight(height - 1);
-          stage.setWidth(width);
-          stage.setHeight(height);
-          setWindowPosition(stage, mainWindowPrefs);
-        }
-        stage.toFront();
-      });
-    }
+      if (maximizedAtStart) {
+        fxStage.setWindowMaximized(true);
+      }
+      stage.toFront();
+    });
     registerWindowListeners();
     notificationService.flushPendingImmediateNotifications();
   }
@@ -518,33 +518,33 @@ public class MainController implements Controller<Node> {
     Stage stage = fxStage.getStage();
     final WindowPrefs mainWindowPrefs = preferencesService.getPreferences().getMainWindow();
     JavaFxUtil.addListener(stage.heightProperty(), (observable, oldValue, newValue) -> {
-      if (!stage.isMaximized()) {
+      if (!fxStage.isWindowMaximized()) {
         mainWindowPrefs.setHeight(newValue.intValue());
         preferencesService.storeInBackground();
       }
     });
     JavaFxUtil.addListener(stage.widthProperty(), (observable, oldValue, newValue) -> {
-      if (!stage.isMaximized()) {
+      if (!fxStage.isWindowMaximized()) {
         mainWindowPrefs.setWidth(newValue.intValue());
         preferencesService.storeInBackground();
       }
     });
     JavaFxUtil.addListener(stage.xProperty(), observable -> {
-      if (!stage.isMaximized()) {
+      if (!fxStage.isWindowMaximized()) {
         mainWindowPrefs.setX(stage.getX());
         preferencesService.storeInBackground();
       }
     });
     JavaFxUtil.addListener(stage.yProperty(), observable -> {
-      if (!stage.isMaximized()) {
+      if (!fxStage.isWindowMaximized()) {
         mainWindowPrefs.setY(stage.getY());
         preferencesService.storeInBackground();
       }
     });
-    JavaFxUtil.addListener(stage.maximizedProperty(), observable -> {
-      mainWindowPrefs.setMaximized(stage.isMaximized());
+    JavaFxUtil.addListener(fxStage.windowMaximizedProperty(), observable -> {
+      mainWindowPrefs.setMaximized(fxStage.isWindowMaximized());
       preferencesService.storeInBackground();
-      if (!stage.isMaximized()) {
+      if (!fxStage.isWindowMaximized()) {
         setWindowPosition(stage, mainWindowPrefs);
       }
     });

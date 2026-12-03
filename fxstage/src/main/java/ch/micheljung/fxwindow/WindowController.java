@@ -44,9 +44,8 @@ public class WindowController implements FxStage {
 
     windowRoot.sceneProperty().addListener(sceneProperty ->
       windowRoot.getScene().windowProperty().addListener(windowProperty -> {
-        // macOS: the maximise button switches between full screen and a window instead
-        maximizeButton.visibleProperty().bind(MAC ? getStage().fullScreenProperty().not() : getStage().maximizedProperty().not());
-        getStage().maximizedProperty().addListener(maximizedProperty -> getStage().getScene().getRoot().pseudoClassStateChanged(MAXIMIZED_PSEUDO_CLASS, getStage().isMaximized()));
+        maximizeButton.visibleProperty().bind(Bindings.not(windowMaximizedProperty()));
+        windowMaximizedProperty().addListener(maximizedProperty -> getStage().getScene().getRoot().pseudoClassStateChanged(MAXIMIZED_PSEUDO_CLASS, isWindowMaximized()));
         getStage().iconifiedProperty().addListener((observable, oldValue, newValue) -> {
           if (!newValue) {
             // Workaround for minimize button not losing its "pressed" status
@@ -62,23 +61,88 @@ public class WindowController implements FxStage {
   }
 
   public void onMaximiseButtonClicked() {
-    if (MAC) {
-      getStage().setFullScreenExitHint("");
-      getStage().setFullScreen(true);
-    } else {
-      getStage().setMaximized(true);
-    }
+    setWindowMaximized(true);
   }
 
   public void onRestoreButtonClicked() {
-    if (MAC) {
-      getStage().setFullScreen(false);
+    setWindowMaximized(false);
+  }
+
+  static final boolean MAC = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).startsWith("mac");
+
+  // macOS maximise, as on Windows/Linux: fill the screen's usable area (below the menu bar, above the Dock) and
+  // remember the bounds to restore. JavaFX's setMaximized is not used there: on an undecorated stage it triggers the
+  // native zoom, which does not fit the visual bounds reliably.
+  private final javafx.beans.property.BooleanProperty macMaximized = new javafx.beans.property.SimpleBooleanProperty();
+  private double[] restoreBounds;
+
+  @Override
+  public boolean isWindowMaximized() {
+    return MAC ? macMaximized.get() : getStage().isMaximized();
+  }
+
+  @Override
+  public javafx.beans.value.ObservableBooleanValue windowMaximizedProperty() {
+    return MAC ? macMaximized : getStage().maximizedProperty();
+  }
+
+  @Override
+  public void setWindowMaximized(boolean maximized) {
+    if (!MAC) {
+      getStage().setMaximized(maximized);
+      return;
+    }
+    Stage stage = getStage();
+    if (maximized == macMaximized.get()) {
+      return;
+    }
+    if (maximized) {
+      restoreBounds = new double[]{stage.getX(), stage.getY(), stage.getWidth(), stage.getHeight()};
+      javafx.geometry.Rectangle2D visual = screenOf(stage).getVisualBounds();
+      // flag first, so listeners that remember the restored size ignore the maximised bounds
+      macMaximized.set(true);
+      setBounds(stage, visual.getMinX(), visual.getMinY(), visual.getWidth(), visual.getHeight());
     } else {
-      getStage().setMaximized(false);
+      macMaximized.set(false);
+      javafx.geometry.Rectangle2D visual = screenOf(stage).getVisualBounds();
+      double[] b = restoreBounds != null ? restoreBounds
+          : new double[]{visual.getMinX() + visual.getWidth() * 0.1, visual.getMinY() + visual.getHeight() * 0.1,
+              visual.getWidth() * 0.8, visual.getHeight() * 0.8};
+      double w = Math.min(b[2], visual.getWidth());
+      double h = Math.min(b[3], visual.getHeight());
+      double x = Math.max(visual.getMinX(), Math.min(b[0], visual.getMaxX() - w));
+      double y = Math.max(visual.getMinY(), Math.min(b[1], visual.getMaxY() - h));
+      setBounds(stage, x, y, w, h);
     }
   }
 
-  private static final boolean MAC = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).startsWith("mac");
+  /**
+   * Dragging the title bar of a maximised window (macOS): restore the saved size under the cursor, keeping the
+   * cursor at the same relative position across the title bar, like Windows. Returns the new grab offset (x).
+   */
+  double restoreForDrag(double sceneX) {
+    Stage stage = getStage();
+    double oldWidth = stage.getWidth();
+    double newWidth = restoreBounds != null ? restoreBounds[2] : oldWidth * 0.8;
+    double newHeight = restoreBounds != null ? restoreBounds[3] : stage.getHeight() * 0.8;
+    macMaximized.set(false);
+    stage.setWidth(newWidth);
+    stage.setHeight(newHeight);
+    return oldWidth > 0 ? newWidth * (sceneX / oldWidth) : sceneX;
+  }
+
+  private static void setBounds(Stage stage, double x, double y, double w, double h) {
+    stage.setX(x);
+    stage.setY(y);
+    stage.setWidth(w);
+    stage.setHeight(h);
+  }
+
+  private static javafx.stage.Screen screenOf(Stage stage) {
+    ObservableList<javafx.stage.Screen> screens = javafx.stage.Screen.getScreensForRectangle(
+        stage.getX() + stage.getWidth() / 2, stage.getY() + stage.getHeight() / 2, 1, 1);
+    return screens.isEmpty() ? javafx.stage.Screen.getPrimary() : screens.get(0);
+  }
 
   public void onCloseButtonClicked() {
     Window window = getStage();

@@ -112,7 +112,7 @@ public class UndecoratedStage {
       case BOTTOMLEFT:
       case BOTTOM:
       case BOTTOMRIGHT:
-        if (!stage.isMaximized()) {
+        if (!windowController.isWindowMaximized()) {
           stage.getScene().setCursor(getCursor(hitTestResult));
           handleResize(root, hitTestResult);
         }
@@ -194,7 +194,9 @@ public class UndecoratedStage {
         delta.x = m.getSceneX();
         delta.y = m.getSceneY();
 
-        if (stage.isMaximized() || snapped) {
+        if (WindowController.MAC && windowController.isWindowMaximized()) {
+          // restored on the first drag event (restoreForDrag); a plain click must not change the size
+        } else if (stage.isMaximized() || snapped) {
           delta.x = prevSize.x * (m.getSceneX() / stage.getWidth());
           delta.y = prevSize.y * (m.getSceneY() / stage.getHeight());
         } else {
@@ -209,6 +211,9 @@ public class UndecoratedStage {
     // Dragging moves the application around.
     node.setOnMouseDragged(m -> {
       if (m.isPrimaryButtonDown()) {
+        if (WindowController.MAC && windowController.isWindowMaximized()) {
+          delta.x = windowController.restoreForDrag(delta.x);
+        }
         // Move x axis.
         stage.setX(m.getScreenX() - delta.x);
 
@@ -230,7 +235,7 @@ public class UndecoratedStage {
         }
 
         // Aero Snap off.
-        if (stage.isMaximized()) {
+        if (!WindowController.MAC && stage.isMaximized()) {
           stage.setWidth(prevSize.x);
           stage.setHeight(prevSize.y);
           stage.setMaximized(false);
@@ -279,7 +284,7 @@ public class UndecoratedStage {
     // Maximize/restore on double click.
     node.setOnMouseClicked(m -> {
       if ((MouseButton.PRIMARY.equals(m.getButton())) && (m.getClickCount() == 2)) {
-        stage.setMaximized(!stage.isMaximized());
+        windowController.setWindowMaximized(!windowController.isWindowMaximized());
       }
     });
 
@@ -326,11 +331,15 @@ public class UndecoratedStage {
               prevPos.y = (int) (screen.getMinY() + (screen.getHeight() - prevSize.y) / 2);
             }
 
-            stage.setX(screen.getMinX());
-            stage.setY(screen.getMinY());
-            stage.setWidth(screen.getWidth());
-            stage.setHeight(screen.getHeight());
-            stage.setMaximized(true);
+            if (WindowController.MAC) {
+              windowController.setWindowMaximized(true);
+            } else {
+              stage.setX(screen.getMinX());
+              stage.setY(screen.getMinY());
+              stage.setWidth(screen.getWidth());
+              stage.setHeight(screen.getHeight());
+              stage.setMaximized(true);
+            }
           }
         }
       } catch (Exception e) {
@@ -345,7 +354,7 @@ public class UndecoratedStage {
    * Set pane to resize application when pressed and dragged.
    */
   private void handleResize(Parent root, HitTestResult hitTestResult) {
-    if (stage.isMaximized()) {
+    if (windowController.isWindowMaximized()) {
       return;
     }
 
@@ -540,7 +549,17 @@ public class UndecoratedStage {
   }
 
   private static boolean isMouseOn(Point mouse, Node node) {
-    if (node == null || !node.isManaged()) {
+    if (node == null || !node.isManaged() || !node.isVisible()) {
+      return false;
+    }
+    // A layout container (the window-button box, a menu bar HBox) is only "on" where one of its visible children
+    // is: its empty area is title bar and must drag the window, not swallow the press as a click.
+    if (node instanceof javafx.scene.layout.Pane && !((javafx.scene.layout.Pane) node).getChildren().isEmpty()) {
+      for (Node child : ((javafx.scene.layout.Pane) node).getChildrenUnmodifiable()) {
+        if (isMouseOn(mouse, child)) {
+          return true;
+        }
+      }
       return false;
     }
     Bounds bounds = node.localToScreen(node.getBoundsInLocal());
