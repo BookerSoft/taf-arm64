@@ -224,8 +224,9 @@ public class UndecoratedStage {
             snapped = false;
           }
         } else {
-          // Move y axis.
-          stage.setY(m.getScreenY() - delta.y);
+          // Move y axis, but never above the screen's usable area (macOS menu bar), or the title bar is unreachable
+          Rectangle2D under = screenAt(m.getScreenX(), m.getScreenY());
+          stage.setY(Math.max(m.getScreenY() - delta.y, under.getMinY()));
         }
 
         // Aero Snap off.
@@ -359,64 +360,48 @@ public class UndecoratedStage {
     resizeStartStageRect.bottom = (int) (resizeStartStageRect.top + stage.getHeight());
 
     root.setOnDragDetected((event) -> rememberPreviousState());
+    // Anchored resize: geometry is computed from where the drag started, not from the stage's current (possibly
+    // not yet applied) bounds, so the window cannot drift or run off screen (macOS applies setX/setWidth one after
+    // another, and the old incremental math fed each half-applied step back into the next).
+    final double[] anchor = new double[6]; // pressScreenX, pressScreenY, x, y, width, height
+    root.addEventFilter(MouseEvent.MOUSE_PRESSED, m -> {
+      anchor[0] = m.getScreenX();
+      anchor[1] = m.getScreenY();
+      anchor[2] = stage.getX();
+      anchor[3] = stage.getY();
+      anchor[4] = stage.getWidth();
+      anchor[5] = stage.getHeight();
+    });
     root.setOnMouseDragged(m -> {
-      if (m.isPrimaryButtonDown()) {
-        double height = stage.getHeight();
-        double width = stage.getWidth();
-        switch (hitTestResult) {
-          case TOPLEFT:
-          case LEFT:
-          case BOTTOMLEFT:
-            if ((width > stage.getMinWidth()) || (m.getX() < 0)) {
-              stage.setWidth(stage.getX() - m.getScreenX() + stage.getWidth() + resizeBorderOffset.left);
-              stage.setX(m.getScreenX() - resizeBorderOffset.left);
-            }
-            break;
-
-          case TOPRIGHT:
-          case RIGHT:
-          case BOTTOMRIGHT:
-            double newWidth = width + m.getX();
-            if (newWidth > 0 && newWidth >= stage.getMinWidth()) {
-              stage.setWidth(m.getSceneX() - resizeBorderOffset.right);
-            }
-            break;
-
-          case SYSMENU:
-            break;
-        }
-
-        switch (hitTestResult) {
-          case TOP:
-          case TOPLEFT:
-          case TOPRIGHT:
-            if (snapped) {
-              stage.setHeight(prevSize.y);
-              snapped = false;
-            } else if ((height > stage.getMinHeight()) || (m.getY() < 0)) {
-              stage.setHeight(stage.getY() - m.getScreenY() + stage.getHeight() + resizeBorderOffset.top);
-              stage.setY(m.getScreenY() - resizeBorderOffset.top);
-            }
-            break;
-
-          case BOTTOM:
-          case BOTTOMLEFT:
-          case BOTTOMRIGHT:
-            if (snapped) {
-              stage.setY(prevPos.y);
-              snapped = false;
-            } else {
-              double newHeight = height + m.getY();
-              if (newHeight > 0 && newHeight >= stage.getMinHeight()) {
-                stage.setHeight(m.getSceneY() - resizeBorderOffset.bottom);
-              }
-            }
-            break;
-
-          case SYSMENU:
-            break;
-        }
+      if (!m.isPrimaryButtonDown() || anchor[4] <= 0) {
+        return;
       }
+      double dx = m.getScreenX() - anchor[0];
+      double dy = m.getScreenY() - anchor[1];
+      double minW = Math.max(stage.getMinWidth(), 200);
+      double minH = Math.max(stage.getMinHeight(), 150);
+      double left = anchor[2];
+      double top = anchor[3];
+      double right = anchor[2] + anchor[4];
+      double bottom = anchor[3] + anchor[5];
+      Rectangle2D screen = screenAt(m.getScreenX(), m.getScreenY());
+
+      if (hitTestResult == TOPLEFT || hitTestResult == LEFT || hitTestResult == BOTTOMLEFT) {
+        left = Math.min(Math.max(left + dx, screen.getMinX()), right - minW);
+      } else if (hitTestResult == TOPRIGHT || hitTestResult == RIGHT || hitTestResult == BOTTOMRIGHT) {
+        right = Math.max(Math.min(right + dx, screen.getMaxX()), left + minW);
+      }
+      if (hitTestResult == TOP || hitTestResult == TOPLEFT || hitTestResult == TOPRIGHT) {
+        snapped = false;
+        top = Math.min(Math.max(top + dy, screen.getMinY()), bottom - minH);
+      } else if (hitTestResult == BOTTOM || hitTestResult == BOTTOMLEFT || hitTestResult == BOTTOMRIGHT) {
+        snapped = false;
+        bottom = Math.max(Math.min(bottom + dy, screen.getMaxY()), top + minH);
+      }
+      stage.setX(left);
+      stage.setY(top);
+      stage.setWidth(right - left);
+      stage.setHeight(bottom - top);
     });
 
     // Record application height and y position.
@@ -560,5 +545,11 @@ public class UndecoratedStage {
     }
     Bounds bounds = node.localToScreen(node.getBoundsInLocal());
     return bounds != null && bounds.contains(mouse.x, mouse.y);
+  }
+
+  /** Visual bounds (without menu bar/Dock) of the screen under a point, or of the primary screen. */
+  private static Rectangle2D screenAt(double x, double y) {
+    javafx.collections.ObservableList<Screen> screens = Screen.getScreensForRectangle(x, y, 1, 1);
+    return (screens.isEmpty() ? Screen.getPrimary() : screens.get(0)).getVisualBounds();
   }
 }

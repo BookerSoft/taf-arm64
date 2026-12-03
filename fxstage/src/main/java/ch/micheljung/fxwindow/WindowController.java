@@ -44,7 +44,8 @@ public class WindowController implements FxStage {
 
     windowRoot.sceneProperty().addListener(sceneProperty ->
       windowRoot.getScene().windowProperty().addListener(windowProperty -> {
-        maximizeButton.visibleProperty().bind(getStage().maximizedProperty().not());
+        // macOS: the maximise button switches between full screen and a window instead
+        maximizeButton.visibleProperty().bind(MAC ? getStage().fullScreenProperty().not() : getStage().maximizedProperty().not());
         getStage().maximizedProperty().addListener(maximizedProperty -> getStage().getScene().getRoot().pseudoClassStateChanged(MAXIMIZED_PSEUDO_CLASS, getStage().isMaximized()));
         getStage().iconifiedProperty().addListener((observable, oldValue, newValue) -> {
           if (!newValue) {
@@ -61,12 +62,23 @@ public class WindowController implements FxStage {
   }
 
   public void onMaximiseButtonClicked() {
-    getStage().setMaximized(true);
+    if (MAC) {
+      getStage().setFullScreenExitHint("");
+      getStage().setFullScreen(true);
+    } else {
+      getStage().setMaximized(true);
+    }
   }
 
   public void onRestoreButtonClicked() {
-    getStage().setMaximized(false);
+    if (MAC) {
+      getStage().setFullScreen(false);
+    } else {
+      getStage().setMaximized(false);
+    }
   }
+
+  private static final boolean MAC = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).startsWith("mac");
 
   public void onCloseButtonClicked() {
     Window window = getStage();
