@@ -1,0 +1,43 @@
+faf-client:
+  server:
+    host: 192.168.0.100
+
+  irc:
+    host: 192.168.0.100
+
+  vault:
+    base-url: https://content.taforever.com
+    replay-download-url-format: https://replay.taforever.com/%s
+
+  news:
+    feed-url: https://direct.taforever.com/news/feed
+
+  replay:
+    remote-host: 192.168.0.100
+
+  website:
+    base-url: http://192.168.0.100:8020
+
+  live-viewer:
+    url-format: http://192.168.0.100:8020/live/%d
+
+  api:
+    base-url: http://192.168.0.100:8010
+    client-id: 3bc8282c-7730-11e5-8bcf-feff819cdc9f
+    client-secret: 6035bd78-7730-11e5-8bcf-feff819cdc9f
+
+  galactic-war:
+    url: https://192.168.0.100/galactic_war/galactic_war.json
+
+  forged-alliance:
+    exe-url: https://content.faforever.com/faf/updaterNew/updates_faf_files/ForgedAlliance.exe
+
+  use-remote-preferences: true
+  client-config-url: http://192.168.0.100/dfc-config.json
+
+
+logging:
+  level:
+    org.pircbotx.PircBotX: off
+    com.faforever.client.chat.PircBotXChatService: off
+    com.faforever.client.fa.relay.ice: debug

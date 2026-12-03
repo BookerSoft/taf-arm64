@@ -1,0 +1,2195 @@
+@font-face {
+  src: url("../font/SourceSansPro-Light.ttf"),
+}
+@font-face {
+  src: url("../font/SourceSansPro-Regular.ttf"),
+}
+@font-face {
+  src: url("../font/SourceSansPro-SemiBold.ttf"),
+}
+
+.secondary {
+  -fx-text-fill: derive(-fx-text-background-color, -30%);
+}
+
+/***************** Buttons *****************/
+
+.button,
+.toggle-button {
+  -fx-graphic-text-gap: 0.666667em;
+}
+
+.combo-box {
+  -fx-background-color: -fx-background;
+}
+
+.replay-download-button {
+  -fx-padding: 0;
+}
+
+.replay-download-button > .label {
+  -fx-padding: 0.666667em 1.25em;
+  -fx-graphic-text-gap: 0.666667em;
+}
+
+.replay-download-button > .arrow-button {
+  -fx-padding: 0.666667em 0.833333em;
+}
+
+/***************** Split Pane *****************/
+
+.split-pane > .split-pane-divider {
+  -fx-padding: 0.2em;
+  -fx-background-color: -fx-background;
+}
+
+/* Opt-in visible, grabbable dividers (the default divider above is invisible: same colour
+   as the background). Add styleClass="resizable-split" to a SplitPane to get these. */
+.resizable-split > .split-pane-divider {
+  -fx-background-color: -divider-color;
+}
+.resizable-split:horizontal > .split-pane-divider {
+  -fx-padding: 0 0.2em 0 0.2em;
+}
+.resizable-split:vertical > .split-pane-divider {
+  -fx-padding: 0.2em 0 0.2em 0;
+}
+/* centre grab-handle pill so it's obvious the divider can be dragged */
+.resizable-split:horizontal > .split-pane-divider > .horizontal-grabber {
+  -fx-background-color: -fx-text-base-color;
+  -fx-background-radius: 2;
+  -fx-pref-width: 3;
+  -fx-pref-height: 26;
+  -fx-opacity: 0.55;
+}
+.resizable-split:vertical > .split-pane-divider > .vertical-grabber {
+  -fx-background-color: -fx-text-base-color;
+  -fx-background-radius: 2;
+  -fx-pref-width: 26;
+  -fx-pref-height: 3;
+  -fx-opacity: 0.55;
+}
+/* hover affordance: brighten the grab pill (no colour flash while dragging) */
+.resizable-split > .split-pane-divider:hover > .horizontal-grabber,
+.resizable-split > .split-pane-divider:hover > .vertical-grabber {
+  -fx-opacity: 1.0;
+}
+
+/***************** Tab Pane *****************/
+
+.tab-pane > .tab-header-area {
+  -fx-background-color: -fx-background;
+  -fx-background: #FFFFFF12;
+  -fx-padding: 0;
+}
+
+.tab-pane > .tab-header-area > .headers-region > .tab {
+  -fx-background-insets: 0 1 0 1;
+  -fx-border-insets: 0 1 0 1;
+}
+
+.tab-pane > .tab-header-area > .headers-region > .tab:unread {
+  -fx-border-color: -unread;
+}
+
+.close-search-text-button {
+  -fx-min-height: 2em;
+  -fx-max-height: 2em;
+  -fx-min-width: 2em;
+  -fx-max-width: 2em;
+  -fx-margin: 0;
+  -fx-padding: 0;
+  -fx-background-radius: 0;
+}
+
+.close-search-text-button .icon {
+  -fx-shape: "M 0 3 L 3 0 L 30 27 L 57 0 L 60 3 L 33 30 L 60 57 L 57 60 L 30 33 L 3 60 L 0 57 L 27 30 Z";
+  -fx-max-width: 10;
+  -fx-max-height: 10;
+}
+
+.close-search-text-button:hover {
+  -fx-background-color: #FFFFFF33;
+  -icon-paint: white;
+}
+
+.close-search-text-button:pressed {
+  -fx-background-color: #FFFFFF66;
+  -icon-paint: white;
+}
+
+.query-filter {
+    -fx-pref-width: 250;
+    -fx-pref-height: 35;
+}
+
+.leaderboard-season-title {
+    -fx-font-size: 1.4em;
+    -fx-font-weight: bold;
+    -fx-padding: 4 0 4 0;
+    -fx-alignment: center;
+    -fx-text-alignment: center;
+}
+
+.query-filter-selected {
+    -fx-background-color: -fx-accent;
+}
+
+.query-item:focused {
+    -fx-background-color: black;
+}
+
+.query-item {
+    -fx-background-color: black;
+}
+
+.query-filter .context-menu:focused {
+    -fx-background-color: -fx-background;
+}
+
+.query-filter .context-menu {
+    -fx-background-color: -fx-background;
+}
+
+.bad {
+  -fx-text-fill: -bad;
+}
+
+.bad > .jfx-check-box {
+  -jfx-unchecked-color: -bad;
+}
+
+/***************** Dimmer *****************/
+
+/* Dims the background of a modal popup */
+.dimmer {
+  -fx-background: -dimmer-color;
+  -fx-background-color: -fx-background;
+}
+
+/***************** Modal Popup *****************/
+
+.modal-popup {
+  -fx-background-color: -fx-base;
+  -fx-border-color: -fx-box-border;
+}
+
+/*******************************************************************************
+ *                                                                             *
+ * Pagination                                                                  *
+ *                                                                             *
+ ******************************************************************************/
+
+.pagination * {
+  -fx-font-size: 1.5em;
+}
+
+.pagination {
+  -fx-page-information-visible: true;
+  -fx-min-width: 50;
+  -fx-min-height: 50;
+}
+.pagination > .pagination-control > .control-box > .number-button,
+.pagination > .pagination-control > .control-box > .bullet-button,
+.pagination > .pagination-control > .control-box > .left-arrow-button,
+.pagination > .pagination-control > .control-box > .right-arrow-button,
+.page-button {
+  -fx-background-color: transparent;
+  -fx-border-color: -fx-box-border;
+  -fx-border-width: 1;
+  -fx-background-radius: 2px;
+  -fx-border-radius: 2px;
+  -fx-min-width: 50;
+  -fx-min-height: 50;
+}
+
+.pagination > .pagination-control > .control-box > .number-button:hover,
+.pagination > .pagination-control > .control-box > .bullet-button:hover,
+.pagination > .pagination-control > .control-box > .left-arrow-button:hover,
+.pagination > .pagination-control > .control-box > .right-arrow-button:hover,
+.page-button:hover {
+  -fx-border-color: -fx-box-border;
+  -fx-background-color: -card-color;
+  -fx-border-width: 1;
+  -fx-background-radius: 2px;
+  -fx-border-radius: 2px;
+  -fx-min-width: 50;
+  -fx-min-height: 50;
+}
+
+
+/***************** Status bar *****************/
+
+.status-bar .prgress-indicator {
+  -fx-pref-height: 1em;
+  -fx-pref-width: 1em;
+}
+
+.status-bar .jfx-spinner {
+
+}
+
+.status-bar {
+  -fx-spacing: 10;
+  -fx-background-color: #FFFFFF12;
+}
+
+.status-bar-menu-button {
+  -fx-background-color: transparent;
+  -fx-background-repeat: no-repeat;
+}
+
+.status-bar-menu-button > .label {
+  -fx-padding: 0.166667em 0.5em;
+}
+
+.status-bar-menu-button:openvertically > .arrow-button > .arrow {
+  -fx-shape: "M0 1 L1 1 L.5 0 Z";
+}
+
+.connection-status .circle-icon {
+  -fx-background-color: -fx-light-text-color;
+  -fx-min-width: 0.833333em;
+  -fx-max-width: 0.833333em;
+  -fx-min-height: 0.833333em;
+  -fx-max-height: 0.833333em;
+  -fx-scale-shape: true;
+}
+
+.connection-status .text {
+  -fx-font-size: 0.7em;
+}
+
+.connection-status:connected .circle-icon {
+  -fx-background-color: -good;
+}
+
+.connection-status:disconnected .circle-icon {
+  -fx-background-color: -bad;
+}
+
+
+/***************** Headers *****************/
+
+.header {
+  -fx-font-size: 1.6em;
+  -fx-padding: 1em;
+}
+
+/***************** Generic View Content *****************/
+
+.view-content {
+  -fx-padding: 0 1.5em;
+  -fx-spacing: 0.833333em;
+  -fx-hgap: 0.833333em;
+  -fx-vgap: 0.833333em;
+}
+
+/***************** Headings *****************/
+
+.h1 {
+  -fx-font-size: 32px;
+  -fx-padding: 0 0 0.5em 0;
+}
+
+.h2 {
+  -fx-font-size: 24px;
+  -fx-padding: 0 0 0.5em 0;
+}
+
+.h3 {
+  -fx-font-weight: bold;
+}
+
+/***************** Titled pane *****************/
+
+.titled-pane > .title {
+  -fx-background-color: transparent;
+  -fx-border-width: 0;
+  -fx-border-color: -fx-box-border;
+  -fx-font-weight: bold;
+}
+
+.titled-pane > .content {
+  -fx-border-color: transparent;
+}
+
+.titled-pane > .content > VBox {
+  -fx-padding: 0;
+}
+
+.titled-pane > .title > .arrow-button > .arrow {
+  -fx-background-insets: 0;
+  -fx-effect: null;
+}
+
+.titled-pane > *.content {
+  -fx-background-color: transparent;
+}
+
+/***************** Chat User List *****************/
+
+.chat-channel-users-pane {
+  -fx-background-color: -fx-background;
+  -fx-background: #FFFFFF08;
+}
+
+.chat-user-item {
+  -fx-padding: 0;
+}
+
+.chat-user-item-username {
+  -fx-text-fill: -fx-text-color;
+  -fx-font-family: "Consolas";
+  -fx-font-size: 14px;
+}
+
+.chat-user-list-view .list-cell {
+  -fx-background-color: transparent;
+  -fx-padding: 1px 8px 1px 8px;
+}
+
+.chat-user-list-category-header {
+  -fx-padding: 20px 0px 10px 0px;
+}
+
+.chat-user-list-category {
+  -fx-font-weight: bold;
+  -fx-text-fill: -fx-text-color;
+}
+
+/* The "+" next to the Friends / Foes headers that opens the add/remove dialog. */
+.chat-category-add-button {
+  -fx-padding: 0px 6px 0px 6px;
+  -fx-font-weight: bold;
+  -fx-min-height: 0px;
+}
+
+.social-player-picker-tag {
+  -fx-opacity: 0.6;
+  -fx-font-size: 0.9em;
+}
+
+/***************** Chat User Control *****************/
+
+.channel-tab-friends-title .chat-user-control-clan .text,
+.channel-tab-friends-title .chat-user-control-username .text {
+  -fx-fill: #16B7EB;
+}
+
+.channel-tab-foes-title .chat-user-control-clan .text,
+.channel-tab-foes-title .chat-user-control-username .text {
+  -fx-fill: #FF0000;
+}
+
+.channel-tab-moderators-title .chat-user-control-clan .text,
+.channel-tab-moderators-title .chat-user-control-username .text {
+  -fx-fill: #FFFFFF;
+}
+
+.channel-tab-chat-only-title .chat-user-control-clan .text,
+.channel-tab-chat-only-title .chat-user-control-username .text {
+  -fx-fill: #808080;
+}
+
+.channel-tab-others-title .chat-user-control-clan .text,
+.channel-tab-others-title .chat-user-control-username .text {
+  -fx-fill: #BFBEBA;
+}
+
+.chat-user-control-clan.self,
+.chat-user-control-username.self {
+  -fx-fill: HIGHLIGHT_COLOR;
+}
+
+.chat-user-control-clan {
+  -fx-background-color: transparent;
+}
+
+.chat-user-control-clan .label {
+  -fx-padding: 0;
+}
+
+.chat-user-control-clan > .arrow-button,
+.chat-user-control-clan > .arrow-button > .arrow {
+  -fx-padding: 0;
+  visibility: hidden;
+}
+
+.chat-user-control-clan:hover > .arrow-button,
+.chat-user-control-clan:hover > .arrow-button > .arrow {
+  /* Restore value from Modena */
+  -fx-padding: 0.25em;
+  visibility: visible;
+}
+
+/***************** Privat Chat User Info *****************/
+
+.private-chat-user-info-data {
+  -fx-font-size: 14px;
+}
+
+/***************** Chat User Filter *****************/
+
+.filter-user {
+  -fx-background-color: -fx-background;
+  -fx-background: -fx-base;
+}
+
+/***************** User Info Window *****************/
+
+.user-info-header-area {
+  -fx-background-color: -fx-background;
+  -fx-background: #FFFFFF12;
+}
+
+.user-info-header-area .label {
+  /** Shouldn't be overridden but color ladder doesn't work well with transparency */
+  -fx-text-fill: -fx-light-text-color;
+}
+
+.user-info-window .tab .icon {
+  /** Shouldn't be overridden but color ladder doesn't work well with transparency */
+  -fx-background-color: -fx-light-text-color;
+}
+
+/***************** Main window header *****************/
+
+.main-navigation-top {
+  -fx-padding: 9 0 0 0;
+  -fx-background-color: #FFFFFF12;
+}
+
+.main-navigation-top .navigation-dropdown {
+  -fx-padding: 0;
+  -fx-min-width: 0;
+}
+
+.main-navigation-top .navigation-dropdown > .list-cell:selected {
+  visibility: hidden;
+  -fx-padding: 0;
+}
+
+.root:maximized .main-navigation-top {
+  -fx-padding: 0 0 0 0;
+}
+
+.toggle-button {
+  -fx-background: -fx-control-inner-background;
+}
+
+.main-navigation-button {
+  -fx-background: transparent;
+  -fx-background-color: -fx-background;
+  -fx-font-size: 1.2em;
+  -fx-padding: 0.5em 1.5em;
+  -fx-border-width: 0 0 4 0;
+  -fx-border-color: transparent;
+  -fx-border-radius: 0;
+}
+
+.main-navigation-button:highlighted {
+  -fx-background-color: -fx-accent;
+}
+
+.main-navigation-button:hover {
+  -fx-border-color: -fx-selection-bar-non-focused;
+  -fx-background: #FFFFFF12;
+}
+
+.main-navigation-button:armed, .main-navigation-button:selected, .main-navigation-button:focused:selected {
+  -fx-background-color: #FFFFFF33;
+  -fx-border-color: -fx-accent;
+}
+
+.main-menu-button {
+  -fx-color: transparent;
+}
+
+.main-menu-button:hover {
+  -fx-color: -fx-hover-base;
+}
+
+.main-menu-button > .label {
+  visibility: hidden;
+  -fx-padding: 0;
+}
+
+.main-menu-button > .arrow-button {
+  -fx-padding: 1em;
+  -fx-background: transparent;
+}
+
+.main-menu-button > .arrow-button > .arrow {
+  -fx-padding: 0.416667em;
+}
+
+.user-button {
+  -fx-background-color: -fx-background;
+  -fx-background: transparent;
+  -fx-focus-color: transparent;
+  -fx-translate-y: -8;
+}
+
+.root:maximized .user-button {
+  -fx-translate-y: 0;
+}
+
+.user-button:hover {
+  -fx-background-color: -fx-hover-base;
+}
+
+/***************** News & Tournaments *****************/
+
+.news-item, .tournament-item {
+  -fx-border-color: -divider-color;
+  -fx-border-width: 0 0 1 0;
+  -fx-padding: 20 10 20 10;
+  -fx-background-radius: 0;
+  -fx-background-color: transparent;
+}
+
+.news-item:hover, .tournament-item:hover {
+  -fx-border-width: 0 0 1 4;
+  -fx-padding: 20 10 20 6;
+  -fx-border-color: transparent transparent -divider-color -fx-selection-bar-non-focused;
+}
+
+.news-list .list-cell:filled:selected .news-item, .tournament-list .list-cell:filled:selected .tournament-item {
+  -fx-border-width: 0 0 1 4;
+  -fx-padding: 20 10 20 6;
+  -fx-border-color: transparent transparent -divider-color -fx-accent;
+}
+
+.news-item-authored {
+  -fx-font-size: 0.8em;
+  -fx-text-fill: -fx-mid-text-color;
+}
+
+/* Badge applied to the tournament-list status label when the tournament
+ * is in CHECK_IN. Filled background + bold so it visibly stands out from
+ * regular grey "Open for registration" / "Running" labels — players need
+ * to act on it now. */
+.tournament-status-badge-check-in {
+  -fx-background-color: -fx-accent;
+  -fx-text-fill: white;
+  -fx-font-weight: bold;
+  -fx-padding: 1 6 1 6;
+  -fx-background-radius: 3;
+}
+
+/* Per-player check-in indicator on the participants list. Subtle —
+ * we don't want the entire list to look loud just because the
+ * tournament happens to be in CHECK_IN. */
+.participant-checked-in   { -fx-text-fill: -good; }
+.participant-unchecked-in { -fx-text-fill: derive(-fx-text-base-color, -35%); }
+/* Reputation badge — neutral colour, the "(shows/signups)" reading is
+ * positive so a perfect record shouldn't visually scream like a forfeit
+ * count would. Detail comes from the tooltip. */
+.bracket-player-reputation { -fx-text-fill: derive(-fx-text-base-color, -25%); }
+
+.news-list .list-cell, .tournament-list .list-cell {
+  -fx-padding: 0 0 0 0;
+  -fx-background-color: transparent;
+}
+
+/***************** Tutorials *****************/
+
+.tutorial-item {
+  -fx-border-color: -divider-color;
+  -fx-border-width: 0 0 1 0;
+  -fx-cursor: hand;
+  -fx-text-fill: -fx-mid-text-color;
+  -fx-padding: 20 10 20 10;
+  -fx-background-radius: 0;
+}
+
+.tutorial-item:hover {
+  -fx-border-width: 0 0 1 4;
+  -fx-padding: 20 10 20 6;
+  -fx-border-color: transparent transparent -divider-color -fx-selection-bar-non-focused;
+}
+
+.tutorial-item:selected {
+  -fx-border-width: 0 0 1 4;
+  -fx-padding: 20 10 20 6;
+  -fx-border-color: transparent transparent -divider-color -fx-accent;
+}
+
+.tutorial-item-authored {
+  -fx-text-fill: -secondary-text-color;
+  -fx-font-size: 0.8em;
+}
+
+.tutorial-category-title {
+  -fx-text-fill: -fx-light-text-color;
+  -fx-font-size: 1.2em;
+}
+
+.tutorial-category-item {
+  -fx-border-color: -divider-color;
+  -fx-border-width: 0 0 1 0;
+  -fx-text-fill: -fx-mid-text-color;
+  -fx-padding: 20 10 20 10;
+  -fx-background-radius: 0;
+}
+
+.tutorial-detail-title {
+  -fx-font-size: 1.2em;
+}
+
+/***************** Top right Menu *****************/
+
+.main-navigation-top .right-menu {
+  -fx-spacing: 0.416667em;
+}
+
+/***************** Top right Menu Buttons *****************/
+
+.inbox-button, .discord-button {
+  -fx-padding: 0;
+  -fx-background-color: null;
+}
+
+.inbox-icon {
+  -fx-background-color: -fx-light-text-color;
+  -fx-min-width: 2em;
+  -fx-max-width: 2em;
+  -fx-min-height: 2em;
+  -fx-max-height: 2em;
+  -fx-scale-shape: true;
+}
+
+.inbox-button .badge {
+  -fx-border-radius: 10em;
+  -fx-background-radius: 10em;
+  -fx-background-color: HIGHLIGHT_COLOR;
+  -fx-max-width: 0.833333em;
+  -fx-max-height: 0.833333em;
+  -fx-translate-y: .75em;
+  -fx-translate-x: .75em;
+  -fx-border-color: -fx-base;
+  -fx-border-width: 1;
+}
+
+.inbox-button .badge.info {
+  -fx-background-color: -fx-accent;
+}
+
+.inbox-button .badge.warn {
+  -fx-background-color: -warn;
+}
+
+.inbox-button .badge.error {
+  -fx-background-color: -bad;
+}
+
+/* Bell icon pulse animation is driven by MainController via a
+   ScaleTransition (JavaFX CSS doesn't support @keyframes). */
+
+/***************** Transient Notification *****************/
+
+.transient-notification {
+  -fx-background-color: -fx-base;
+}
+
+
+/***************** Persistent Notification *****************/
+
+.persistent-notifications {
+  -fx-background-color: -fx-base;
+  -fx-border-width: 1;
+  -fx-border-radius: 1;
+  -fx-border-color: -fx-box-border;
+}
+
+/***************** Create game *****************/
+
+.game-title-input {
+  -fx-font-size: 2em;
+}
+
+.game-title-input:invalid {
+  -fx-border-color: -bad;
+}
+
+.game-generate-map {
+  -fx-background: -fx-selection-bar-non-focused;
+  -fx-graphic-text-gap: 0.75em;
+}
+
+.game-generate-map:hover {
+  -fx-background: -fx-accent;
+}
+
+.button-mini-label {
+  -fx-font-size: 0.75em;
+  -fx-background-radius: 3;
+  -fx-padding: 0.166667em 0.416667em;
+  -fx-background-color: -fx-background;
+  -fx-background: HIGHLIGHT_COLOR;
+}
+
+.create-game-dual-list-cell > .right-label {
+  -fx-text-fill: -fx-mid-text-color;
+}
+
+.create-game-button {
+}
+
+.leave-game-button  {
+  -fx-background-color: -bad;
+}
+
+.start-game-button  {
+  -fx-background-color: -fx-accent;
+}
+
+.join-game-button  {
+  -fx-background-color: -fx-accent;
+}
+
+.watch-game-button  {
+  -fx-background-color: -fx-background;
+}
+
+.autojoin-game-button-active {
+  -fx-background-color: -fx-background;
+  -fx-border-width: 2;
+  -fx-border-color: -fx-accent;
+}
+
+.autojoin-game-button-not-active {
+  -fx-background-color: -fx-background;
+}
+
+/***************** Settings window *****************/
+
+.settings .label {
+  -fx-wrap-text: true;
+}
+
+.settings .tab-header-area {
+  -fx-background-color: -fx-background;
+  -fx-background: #FFFFFF12;
+  -fx-padding: 0;
+}
+
+.settings .tab-header-area .headers-region .tab {
+  -fx-background: transparent;
+  -fx-border-width: 0 0 4 0;
+  -fx-border-color: transparent;
+  -fx-padding: 1em;
+}
+
+.settings > .tab-header-area .headers-region .tab:hover {
+  -fx-background-color: -fx-background;
+  -fx-background: #FFFFFF12;
+}
+
+
+.settings .tab-header-area .headers-region .tab:selected {
+  -fx-background: #FFFFFF33;
+  -fx-border-width: 0 0 4 0;
+}
+
+.settings .tab-header-area .headers-region .tab:selected .tab-label,
+.settings .tab-header-area .headers-region .tab:hover .tab-label {
+  /* TODO this should be -fx-text-background-color but it was always too dark. Figure out why. */
+  -fx-text-fill: -fx-light-text-color;
+}
+
+.setting-container {
+  -fx-border-color: -fx-box-border;
+  -fx-border-width: 0 0 1 0;
+  -fx-padding: 1em 0;
+}
+
+.settings .setting-container .setting-title {
+  -fx-font-size: 1.25em;
+  -fx-padding: 0 0 0.5em 0;
+  -fx-font-weight: bold;
+}
+
+.settings .setting-container .setting-description {
+  -fx-text-fill: derive(-fx-text-background-color, -30%);
+  -fx-padding: 0 0 0.5em 0;
+}
+
+.remove-item-button {
+  -fx-min-height: 2em;
+  -fx-max-height: 2em;
+  -fx-min-width: 2em;
+  -fx-max-width: 2em;
+  -fx-margin: 0;
+  -fx-padding: 0;
+}
+
+.remove-item-button .icon {
+  -fx-max-width: 10;
+  -fx-max-height: 10;
+}
+
+/***************** Hand cursor *****************/
+
+.pointable {
+  -fx-cursor: hand;
+}
+
+/***************** Login *****************/
+
+.login-root {
+}
+
+.login-logo {
+  -fx-background-color: -fx-light-text-color;
+  -fx-min-width: 16em;
+  -fx-max-width: 16em;
+  -fx-min-height: 16em;
+  -fx-max-height: 16em;
+  -fx-scale-shape: true;
+}
+
+/***************** Chart*****************/
+
+.axis {
+  -fx-tick-label-font-size: 1em;
+}
+
+.default-color0.chart-bar:highlighted-bar {
+  -fx-bar-fill: HIGHLIGHT_COLOR;
+}
+
+.price-chart .chart-horizontal-grid-lines {
+  -fx-stroke: -divider-color;
+  -fx-stroke-width: 1;
+}
+
+/* The wager price chart draws its series name (top-left) and trade-tick key (bottom-left) INSIDE
+   the plot area instead of in a legend strip, so they cost no vertical space. A translucent panel
+   keeps them readable wherever the price line happens to run underneath. */
+.chart-overlay-label {
+  -fx-background-color: #00000059;
+  -fx-background-radius: 3;
+  -fx-padding: 0.15em 0.5em 0.15em 0.5em;
+}
+
+/***************** Hint *****************/
+
+.hint {
+  -fx-border-color: -divider-color;
+  -fx-padding: 1em;
+  -fx-graphic-text-gap: 1em;
+}
+
+/***************** Match maker *****************/
+
+.tmm {
+  -fx-background-color: transparent;
+  -fx-background-radius: 10;
+  -fx-border-radius: 10;
+  -fx-border-width: 2;
+  -fx-border-color: #424242;
+}
+
+.tmm-chat {
+  -fx-background-color: transparent;
+  -fx-border-width: 2 0 0 0;
+  -fx-border-color: #424242;
+}
+
+.discord-color {
+  -fx-background-color: DISCORD_COLOR;
+}
+
+.discord-icon-background {
+  -fx-background-color: white;
+}
+
+.discord-invite-link {
+  -fx-font-size: 1.1em;
+}
+
+.chat-tab-pane {
+    -fx-tab-max-height: 0 ;
+      -fx-border-width: 2 2 2 2;
+      -fx-border-color: #424242;
+}
+
+.chat-tab-pane:bottom {
+      -fx-border-width: 2 0 0 0;
+}
+
+.chat-tab-pane .tab-header-area {
+    visibility: hidden ;
+    -fx-padding: -20 0 0 0;
+}
+
+.player-card {
+  -fx-background-color: #1d1d1d99;
+  -fx-border-color: #636363;
+  -fx-background-radius: 9;
+  -fx-border-radius: 9;
+  -fx-border-width: 1;
+}
+
+.player-card:leader {
+  -fx-border-color: #dddddd;
+}
+
+.player-card:playing {
+  -fx-border-color: #dd2020;
+}
+
+.h1-tmm {
+  -fx-font-size: 24px;
+  -fx-padding: -9 0 -9 16;
+  -fx-text-fill: #5f5f5f;
+  -fx-font-family: 'Source Sans Pro Semibold';
+}
+
+.name {
+  -fx-font-size: 24px;
+  -fx-font-family: 'Source Sans Pro Semibold';
+  -fx-text-fill: #e19e3b;
+}
+
+.member-name {
+  -fx-font-size: 20px;
+  -fx-font-family: 'Source Sans Pro Semibold';
+  -fx-text-fill: -fx-text-color;
+}
+
+.clan {
+  -fx-font-size: 12px;
+  -fx-font-family: 'Source Sans Pro Light';
+  -fx-text-fill: -fx-text-color;
+}
+
+.player-card-text {
+  -fx-font-size: 12px;
+  -fx-font-family: "Consolas";
+  -fx-text-fill: -fx-text-color;
+}
+
+.invite-button {
+  -fx-border-color: -fx-accent;
+  -fx-padding: 3 14;
+  -fx-pref-height: 29px;
+}
+
+.invite-button:hover {
+  -fx-background-color: #2b71d930;
+}
+
+.leave-button {
+  -fx-border-color: #cb0e0e;
+  -fx-padding: 3 14;
+  -fx-pref-height: 29px;
+}
+
+.leave-button:hover {
+  -fx-background-color: #cb0e0e30;
+}
+
+.invite-button .text,
+.leave-button .text {
+  -fx-font-family: 'Source Sans Pro';
+  -fx-text-fill: -fx-text-color;
+  -fx-font-size: 14px;
+}
+
+/* Leaderboards metric toggle (Season Ladder | Skill Rating) - joined segmented pill */
+.toggle-button.left-pill,
+.toggle-button.right-pill {
+  -fx-border-color: -fx-accent;
+  -fx-border-width: 1px;
+  -fx-background-radius: 0;
+  -fx-border-radius: 0;
+}
+
+.toggle-button.left-pill {
+  -fx-background-radius: 4 0 0 4;
+  -fx-border-radius: 4 0 0 4;
+}
+
+.toggle-button.right-pill {
+  -fx-background-radius: 0 4 4 0;
+  -fx-border-radius: 0 4 4 0;
+  -fx-border-width: 1px 1px 1px 0;
+}
+
+.toggle-button.left-pill:hover,
+.toggle-button.right-pill:hover {
+  -fx-background-color: #2b71d930;
+}
+
+.toggle-button.left-pill:selected,
+.toggle-button.right-pill:selected {
+  -fx-background-color: -fx-accent;
+}
+
+/* Reusable global metric pill (top bar + dialogs). Segments stay joined (no spacing); compact so
+   it fits the header chrome. */
+.display-metric-toggle {
+  -fx-spacing: 0;
+}
+.display-metric-toggle .toggle-button {
+  -fx-padding: 3 10 3 10;
+  -fx-font-size: 0.85em;
+}
+
+.toggle-button.queue {
+  -fx-border-color: -fx-accent;
+  -fx-min-height: 50px;
+}
+
+.toggle-button.queue:hover {
+  -fx-background-color: #2b71d930;
+}
+
+.toggle-button.queue:selected {
+  -fx-background-color: -fx-accent;
+}
+
+.toggle-button.queue .text {
+  -fx-font-family: 'Source Sans Pro Semibold';
+  -fx-text-fill: -fx-text-color;
+  -fx-font-size: 24px;
+}
+
+.map-pool:hover {
+  -fx-background-color: #42424230;
+}
+
+.kickbutton {
+  -fx-background-color: transparent;
+}
+
+.faction-indicator {
+  -fx-pref-width: 18;
+  -fx-pref-height: 18;
+}
+
+.faction-indicator:disabled {
+  -fx-opacity: 0.2;
+}
+
+.empty-cells-transparent .list-cell:empty {
+    -fx-opacity: 0;
+}
+
+
+/***************** Faction buttons *****************/
+
+.toggle-button.core:selected {
+  -fx-border-color: CORE_COLOR;
+}
+
+.toggle-button.gok:selected {
+  -fx-border-color: GOK_COLOR;
+}
+
+.toggle-button.arm:selected {
+  -fx-border-color: ARM_COLOR;
+}
+
+.toggle-button.faction-button {
+  -fx-min-width: 50;
+  -fx-max-width: 50;
+  -fx-max-height: 50;
+  -fx-padding: 6;
+}
+
+.toggle-button.faction-button:hover * {
+  -fx-opacity: 1;
+  -fx-background-color: -fx-text-color;
+}
+
+/* 34 * aspect ratio */
+.toggle-button .gok-icon {
+    -fx-max-height: 32.7;
+}
+
+.toggle-button .core-icon {
+    -fx-max-width: 24.3;
+}
+
+.toggle-button.faction-button * {
+  -fx-opacity: 0.2;
+}
+
+.toggle-button.faction-button:selected * {
+  -fx-opacity: 1;
+}
+
+.toggle-button.pane-toggler {
+  -fx-border-color: -fx-box-border;
+  -fx-background: #FFFFFF09;
+  /* Should be derived by ladder function but it doesn't work well with transparency */
+  -fx-text-background-color: -fx-light-text-color;
+  -fx-padding: 0.833333em .25em;
+}
+
+.toggle-button.pane-toggler.left .toggle-icon,
+.toggle-button.pane-toggler.right:selected .toggle-icon {
+  -fx-shape: "M11.611,10.049l-4.76-4.873c-0.303-0.31-0.297-0.804,0.012-1.105c0.309-0.304,0.803-0.293,1.105,0.012l5.306,5.433c0.304,0.31,0.296,0.805-0.012,1.105L7.83,15.928c-0.152,0.148-0.35,0.223-0.547,0.223c-0.203,0-0.406-0.08-0.559-0.236c-0.303-0.309-0.295-0.803,0.012-1.104L11.611,10.049z";
+}
+
+.toggle-button.pane-toggler.left:selected .toggle-icon,
+.toggle-button.pane-toggler.right .toggle-icon {
+  -fx-shape: "M8.388,10.049l4.76-4.873c0.303-0.31,0.297-0.804-0.012-1.105c-0.309-0.304-0.803-0.293-1.105,0.012L6.726,9.516c-0.303,0.31-0.296,0.805,0.012,1.105l5.433,5.307c0.152,0.148,0.35,0.223,0.547,0.223c0.203,0,0.406-0.08,0.559-0.236c0.303-0.309,0.295-0.803-0.012-1.104L8.388,10.049z";
+}
+
+.toggle-button.pane-toggler:hover {
+  -fx-background: -fx-hover-base;
+}
+
+.pane-toggler .icon {
+  /* I would've preferred not to, but it was the only way to make it less high (width wasn't an issue) */
+  -fx-max-height: 0.833333em;
+  -fx-padding: 0 0.25em;
+}
+
+.pane-toggler.right {
+  -fx-border-width: 0;
+  -fx-background-radius: 3 0 0 3;
+}
+
+.faction-icon {
+  -fx-pref-width: 2em;
+  -fx-pref-height: 2em;
+}
+
+.core-icon {
+  -fx-background-color: CORE_COLOR;
+}
+
+.gok-icon {
+  -fx-background-color: GOK_COLOR;
+}
+
+.arm-icon {
+  -fx-background-color: ARM_COLOR;
+}
+
+/***************** Map preview *****************/
+
+.map-preview {
+  -fx-border-width: 1;
+  -fx-border-color: -divider-color;
+}
+
+/* Map name shown as a caption directly beneath the game-detail map preview
+   (moved off the image, so it uses the normal card foreground colour). */
+.map-name-label {
+  -fx-font-weight: bold;
+}
+
+/***************** Game status indicator *****************/
+
+.game-status-indicator {
+  -fx-font-size: 0.8em;
+}
+
+/***************** Game Detail *****************/
+
+.game-detail-pane {
+  -fx-background-color: -fx-background;
+  -fx-background: #FFFFFF09;
+  /* Should be derived by ladder function but it doesn't work well with transparency */
+  -fx-text-background-color: -fx-light-text-color;
+  -fx-background-insets: 0 0 0 0;
+}
+
+.game-detail .game-title {
+  -fx-font-size: 1.5em;
+}
+
+.game-detail-framed {
+  -fx-background-color: -fx-background;
+  -fx-background: #FFFFFF09;
+  /* Should be derived by ladder function but it doesn't work well with transparency */
+  -fx-text-background-color: -fx-light-text-color;
+  -fx-background-insets: 0 0 0 0;
+  -fx-border-width: 1;
+  -fx-background-radius: 9;
+  -fx-border-radius: 9;
+  -fx-border-color: #636363;
+  /* -fx-border-color: -fx-accent; */
+}
+
+
+
+/***************** Review *****************/
+
+.review-score {
+  -fx-font-size: 3em;
+}
+
+.review-stars:selectable .review-star {
+  -fx-cursor: hand;
+}
+
+.review-star-background {
+  -fx-background-color: -fx-mid-text-color;
+}
+
+.review-star-fill {
+  -fx-background-color: -fx-light-text-color;
+}
+
+.large-stars .review-stars {
+  -fx-spacing: 10;
+}
+
+.review-star-background, .review-star-fill {
+  -fx-font-size: 2em;
+}
+
+.small-stars .review-star-background,
+.small-stars .review-star-fill {
+  -fx-font-size: 1em;
+}
+
+.medium-stars .review-star-background,
+.medium-stars .review-star-fill {
+  -fx-font-size: 1.5em;
+}
+
+.score-bar.five {
+  -fx-background-color: REVIEW_SCORE_5;
+}
+
+.score-bar.four {
+  -fx-background-color: REVIEW_SCORE_4;
+}
+
+.score-bar.three {
+  -fx-background-color: REVIEW_SCORE_3;
+}
+
+.score-bar.two {
+  -fx-background-color: REVIEW_SCORE_2;
+}
+
+.score-bar.one {
+  -fx-background-color: REVIEW_SCORE_1;
+}
+
+/***************** Mod review *****************/
+
+.review-score {
+  -fx-font-size: 3em;
+}
+
+.score-bar.five {
+  -fx-background-color: REVIEW_SCORE_5;
+}
+
+.score-bar.four {
+  -fx-background-color: REVIEW_SCORE_4;
+}
+
+.score-bar.three {
+  -fx-background-color: REVIEW_SCORE_3;
+}
+
+.score-bar.two {
+  -fx-background-color: REVIEW_SCORE_2;
+}
+
+.score-bar.one {
+  -fx-background-color: REVIEW_SCORE_1;
+}
+
+/***************** Cards *****************/
+
+.card {
+  -fx-background-color: -fx-background;
+  -fx-background: -card-color;
+  -fx-background-radius: 3;
+  -fx-border-radius: 3;
+  -fx-border-width: 1;
+  -fx-border-color: -fx-box-border;
+}
+
+.image-dimmer {
+  -fx-min-height: 6em;
+  -fx-padding: 0 10 10 10;
+  -fx-background-color: linear-gradient(#00000000, #000000ff);
+}
+
+/* Tournament game list cards. Padding is on the wrapper (not the active class)
+   so active and non-active cards have identical layout — otherwise the thumbnail
+   visibly jumps when the active border appears or disappears between renders. */
+.map-showcase-card-wrapper {
+  -fx-padding: 5;
+}
+/* Highlight the user's next-to-play card. Pure border/background styling:
+   no -fx-effect (gaussian dropshadow is GPU-expensive and tanks performance
+   for users on VMs without hardware acceleration). */
+.map-showcase-card-active {
+  -fx-border-color: -fx-accent;
+  -fx-border-width: 3;
+  -fx-border-radius: 4;
+  -fx-background-color: derive(-fx-accent, -60%);
+  -fx-background-radius: 4;
+}
+
+/***************** Tournament detail (native FX, replaces WebView) *****************/
+
+/* Base font bump for the tournament list and detail panes */
+.tournament-list .list-cell {
+  -fx-font-size: 1.1em;
+}
+.tournament-detail {
+  -fx-font-size: 1.1em;
+}
+
+.tournament-detail .tournament-title {
+  -fx-font-size: 1.6em;
+  -fx-font-weight: bold;
+}
+.tournament-detail .tournament-status {
+  -fx-font-size: 1.05em;
+  -fx-font-weight: bold;
+}
+.tournament-detail .tournament-status.status-underway { -fx-text-fill: -good; }
+.tournament-detail .tournament-status.status-pending  { -fx-text-fill: -fx-accent; }
+.tournament-detail .tournament-status.status-complete { -fx-text-fill: derive(-fx-text-base-color, -25%); }
+
+.tournament-detail .settings-grid .settings-label {
+  -fx-text-fill: derive(-fx-text-base-color, -25%);
+  -fx-padding: 2 14 2 0;
+}
+.tournament-detail .settings-grid .settings-value {
+  -fx-padding: 2 0 2 0;
+}
+
+/* Highlighted settings row — used for "Check-in opens at" so it visually
+ * pops out of the otherwise muted settings grid. Bold + accent colour
+ * defeats the -25% derive on the default label. */
+.tournament-detail .settings-grid .settings-label.settings-highlight,
+.tournament-detail .settings-grid .settings-value.settings-highlight {
+  -fx-text-fill: -fx-accent;
+  -fx-font-weight: bold;
+}
+
+.tournament-detail .description-label {
+  -fx-wrap-text: true;
+}
+
+.tournament-detail .bracket-section-label {
+  -fx-font-size: 1.05em;
+  -fx-font-weight: bold;
+  -fx-padding: 8 0 4 0;
+}
+
+.tournament-form-card {
+  -fx-background-color: -fx-control-inner-background;
+  -fx-background-radius: 6;
+  -fx-padding: 10;
+  -fx-effect: dropshadow(three-pass-box, rgba(0,0,0,0.15), 4, 0, 0, 1);
+}
+
+.tournament-form-section {
+  -fx-font-weight: bold;
+  -fx-font-size: 1.05em;
+  -fx-padding: 0 0 4 0;
+}
+
+.bracket-scroll {
+  -fx-background-color: transparent;
+  -fx-padding: 0;
+}
+.bracket-scroll > .viewport {
+  -fx-background-color: transparent;
+}
+.bracket-row {
+  -fx-spacing: 8;
+  -fx-padding: 4 0 4 0;
+}
+.bracket-round {
+  -fx-spacing: 6;
+  -fx-min-width: 160;
+  -fx-pref-width: 180;
+  -fx-alignment: TOP_CENTER;
+}
+.bracket-round-label {
+  -fx-text-fill: derive(-fx-text-base-color, -25%);
+  -fx-font-size: 0.85em;
+  -fx-font-weight: bold;
+  -fx-padding: 0 0 4 0;
+}
+/* The match itself — clickable. State variants change the border color. */
+.bracket-match {
+  -fx-background-color: derive(-fx-base, 8%);
+  -fx-background-radius: 4;
+  -fx-border-color: derive(-fx-base, 25%);
+  -fx-border-radius: 4;
+  -fx-border-width: 1;
+  -fx-padding: 0;
+  -fx-cursor: hand;
+}
+.bracket-match:hover {
+  -fx-background-color: derive(-fx-base, 18%);
+}
+.bracket-match.bracket-match-open      { -fx-border-color: -good; }
+.bracket-match.bracket-match-complete  { -fx-border-color: derive(-fx-base, 30%); }
+.bracket-match.bracket-match-pending   { -fx-border-color: derive(-fx-base, 25%); }
+.bracket-match.bracket-match-preview {
+  -fx-border-color: derive(-fx-base, 25%);
+  -fx-border-style: segments(4, 4);
+  -fx-opacity: 0.85;
+}
+/* The user's next-to-play match — blue frame so it's obvious at a glance. */
+.bracket-match.bracket-match-user-next {
+  -fx-border-color: -fx-accent;
+  -fx-border-width: 2;
+}
+/* The currently-selected match (whatever the user clicked on).
+   Background tint instead of -fx-effect so we don't pay GPU compositor cost
+   for the same reason we dropped the gaussian dropshadow elsewhere. The
+   user-next blue border is on a separate property channel and still stacks. */
+.bracket-match.bracket-match-selected {
+  -fx-background-color: derive(-fx-accent, -50%);
+}
+.bracket-match.bracket-match-selected:hover {
+  -fx-background-color: derive(-fx-accent, -40%);
+}
+
+.bracket-slot {
+  -fx-padding: 4 8 4 8;
+  -fx-spacing: 6;
+  -fx-alignment: CENTER_LEFT;
+}
+.bracket-slot-divider {
+  -fx-min-height: 1;
+  -fx-pref-height: 1;
+  -fx-background-color: derive(-fx-base, 22%);
+}
+.bracket-slot.bracket-slot-winner > .bracket-player {
+  -fx-text-fill: -good;
+  -fx-font-weight: bold;
+}
+.bracket-player {
+  -fx-text-fill: -fx-text-base-color;
+}
+.bracket-player.bracket-player-tbd {
+  -fx-text-fill: derive(-fx-text-base-color, -45%);
+  -fx-font-style: italic;
+}
+.bracket-player.bracket-player-bye {
+  -fx-text-fill: derive(-fx-text-base-color, -30%);
+  -fx-font-style: italic;
+}
+.bracket-player-rating {
+  -fx-text-fill: derive(-fx-text-base-color, -35%);
+  -fx-font-size: 0.85em;
+}
+.bracket-score {
+  -fx-text-fill: derive(-fx-text-base-color, -20%);
+  -fx-min-width: 14;
+  -fx-alignment: CENTER_RIGHT;
+}
+.bracket-prize-row {
+  -fx-padding: 2 4 2 4;
+  -fx-spacing: 4;
+  -fx-alignment: CENTER;
+}
+
+/* Swiss standings table */
+.swiss-standings-table {
+  -fx-pref-height: 220;
+}
+
+/* Participants list */
+.tournament-participants {
+  -fx-hgap: 16;
+  -fx-vgap: 4;
+}
+.tournament-participants .participant-entry {
+  -fx-padding: 1 0 1 0;
+}
+
+/***************** Team panel *****************/
+
+.tournament-team-panel {
+  -fx-padding: 4 0 4 0;
+}
+/* Card shared by own-team and other-team blocks */
+.team-card {
+  -fx-background-color: derive(-fx-base, 8%);
+  -fx-background-radius: 4;
+  -fx-border-color: derive(-fx-base, 25%);
+  -fx-border-radius: 4;
+  -fx-border-width: 1;
+  -fx-padding: 10 12 10 12;
+  -fx-spacing: 4;
+}
+/* Own team gets accent border so it stands out */
+.team-card-mine {
+  -fx-border-color: -fx-accent;
+  -fx-border-width: 2;
+}
+.team-card:hover {
+  -fx-background-color: derive(-fx-base, 12%);
+}
+.team-card-header {
+  -fx-spacing: 8;
+  -fx-alignment: CENTER_LEFT;
+}
+.team-name {
+  -fx-font-size: 1.1em;
+  -fx-font-weight: bold;
+}
+.team-badge {
+  -fx-font-size: 0.8em;
+  -fx-padding: 1 6 1 6;
+  -fx-background-color: derive(-fx-base, 20%);
+  -fx-background-radius: 3;
+  -fx-text-fill: derive(-fx-text-base-color, -15%);
+}
+.team-rating {
+  -fx-font-size: 0.95em;
+  -fx-text-fill: derive(-fx-text-base-color, -20%);
+  -fx-font-weight: bold;
+}
+.team-member-row {
+  -fx-spacing: 8;
+  -fx-alignment: CENTER_LEFT;
+  -fx-padding: 2 0 2 8;
+}
+.team-member-name {
+  -fx-font-size: 0.95em;
+}
+.team-member-rating {
+  -fx-font-size: 0.85em;
+  -fx-text-fill: derive(-fx-text-base-color, -35%);
+}
+.team-member-captain {
+  -fx-font-size: 0.75em;
+  -fx-padding: 0 4 0 4;
+  -fx-background-color: derive(-fx-accent, -30%);
+  -fx-background-radius: 3;
+  -fx-text-fill: -fx-accent;
+}
+/* Invite card — attention-grabbing for pending invites */
+.team-invite-card {
+  -fx-background-color: derive(-fx-accent, -60%);
+  -fx-background-radius: 4;
+  -fx-border-color: -fx-accent;
+  -fx-border-radius: 4;
+  -fx-border-width: 1;
+  -fx-padding: 8 12 8 12;
+  -fx-spacing: 6;
+}
+.team-invite-text {
+  -fx-font-size: 0.95em;
+}
+/* Action button variants */
+.team-btn-primary {
+  -fx-base: -fx-accent;
+}
+.team-btn-danger {
+  -fx-base: derive(-bad, -20%);
+}
+.team-actions {
+  -fx-spacing: 8;
+  -fx-padding: 6 0 2 0;
+  -fx-alignment: CENTER_LEFT;
+}
+
+/***************** Hall of Fame *****************/
+
+.hall-of-fame-table {
+  -fx-padding: 0;
+}
+/* Highlight the row containing the local player so they can find themselves
+   at a glance in long lists. The :current-player pseudo-class is set
+   programmatically by HallOfFameController.setRowFactory. */
+.hall-of-fame-table .table-row-cell:current-player {
+  -fx-background-color: derive(-fx-accent, -10%);
+}
+.hall-of-fame-table .table-row-cell:current-player:filled:selected {
+  -fx-background-color: derive(-fx-accent, 5%);
+}
+.hall-of-fame-empty {
+  -fx-text-fill: derive(-fx-text-base-color, -25%);
+  -fx-font-style: italic;
+  -fx-font-size: 1.1em;
+}
+
+.card-title {
+  -fx-font-size: 1.2em;
+  -fx-font-weight: bold;
+}
+
+.card.hoverable:hover:pressed {
+  -fx-background: -card-color;
+}
+
+.card.hoverable:hover {
+  -fx-background: derive(-card-color, 10%);
+}
+
+.card.hoverable:hover .image-dimmer {
+  -fx-background-color: linear-gradient(#33333300, #333333ff);
+}
+
+.card:selected {
+  -fx-background: -fx-accent;
+}
+
+/***************** Reserved Players Card *****************/
+
+/* A card variant for the reserved-players list in the game-detail view.
+   The card's title + content already differentiate it from team cards;
+   we deliberately match the border to the fill so there's no extra visual
+   noise (dashed/colored borders read as "ants walking on screen"). */
+.reserved-players-card {
+  -fx-border-color: -card-color;
+}
+
+.reserved-player-row {
+  -fx-padding: 1 0 1 0;
+}
+
+/* Collapse the PlayerCardTooltipController's faction-icon slot when used
+   inside a reserved-player row — reserved-slot context has no faction
+   info, so the inline 24px reserve is just wasted left padding. Team
+   cards still get the slot (no .reserved-player-row ancestor). */
+.reserved-player-row .faction-icon {
+  -fx-min-width: 0;
+  -fx-pref-width: 0;
+  -fx-max-width: 0;
+}
+
+.reserved-player-offline-name {
+  -fx-text-fill: #888888;
+}
+
+.reserved-player-remove {
+  -fx-padding: 0 6 0 6;
+  -fx-font-size: 0.8em;
+}
+
+/* Badge on a player the host pinned to a +autoteam team (pin.png + team number),
+   shown in team cards to every player so the host's arrangement is visible. */
+.pinned-team-badge {
+  -fx-padding: 0 2 0 0;
+}
+
+.pinned-team-badge-label {
+  -fx-font-size: 1.0em;
+  -fx-font-weight: bold;
+}
+
+/***************** Position Preselection *****************/
+
+/* Card holding the start-position picker in the game-detail view; match the
+   reserved-players card treatment (border blends into the fill). */
+.position-request-card {
+  -fx-border-color: -card-color;
+}
+
+/* Numbered, clickable start-position markers drawn over the game-detail map preview
+   at maptool coordinates. Circular; tinted/outlined when the player has requested
+   that marker's pair. */
+.position-marker {
+  -fx-background-radius: 11;
+  -fx-border-radius: 11;
+  -fx-background-color: rgba(10, 20, 60, 0.8);
+  -fx-border-color: white;
+  -fx-border-width: 1;
+  -fx-text-fill: white;
+  -fx-font-size: 0.8em;
+  -fx-font-weight: bold;
+  -fx-padding: 0;
+}
+
+/* Pair occupancy: one requester half-fills the marker (lower half accent), two or more
+   fill it entirely. A pair straddles both teams, so it has only two slots. */
+.position-marker:half {
+  -fx-background-color: linear-gradient(to right, -fx-accent 0%, -fx-accent 50%, rgba(10, 20, 60, 0.8) 50%, rgba(10, 20, 60, 0.8) 100%);
+}
+
+.position-marker:full {
+  -fx-background-color: -fx-accent;
+}
+
+.position-marker:hover {
+  -fx-background-color: -fx-accent;
+}
+
+/* Full (two requesters) or ruled out by the host's pins: not claimable, so dim it.
+   Disabled nodes don't receive hover, so the fill shading below still shows through. */
+.position-marker:disabled {
+  -fx-opacity: 0.55;
+}
+
+/* The current player's own pick: outlined regardless of fill. */
+.position-marker:selected {
+  -fx-border-color: white;
+  -fx-border-width: 2;
+}
+
+/* Brief usage note in the picker box (fixed-mode only). */
+.position-request-instructions {
+  -fx-text-fill: #888888;
+  -fx-font-size: 0.85em;
+}
+
+/* Host-only pill toggling fixed vs random start positions. Rounded, and tinted
+   when selected (fixed) to read as an active mode. */
+.position-mode-pill {
+  -fx-padding: 2 10 2 10;
+  -fx-font-size: 0.85em;
+  -fx-background-radius: 10;
+  -fx-border-radius: 10;
+}
+
+.position-mode-pill:selected {
+  -fx-background-color: -fx-accent;
+  -fx-text-fill: white;
+}
+
+/* Badge next to a player's name in team cards showing the pair they requested. */
+.position-request-badge {
+  -fx-padding: 0 4 0 4;
+  -fx-font-size: 0.85em;
+  -fx-font-weight: bold;
+  -fx-border-color: #888888;
+  -fx-border-radius: 3;
+  -fx-background-radius: 3;
+}
+
+/* Manual team arrangement dialog (host-only +autoteam editor). Host drags
+   players onto Team 1 / Team 2 to pin them; the rest are auto-balanced. */
+.manual-team-hint {
+  -fx-text-fill: #888888;
+  -fx-font-size: 0.9em;
+}
+
+.manual-team-card {
+  -fx-min-width: 190;
+}
+
+/* The middle "Unassigned" pool reads as a holding area, not a team. */
+.manual-team-pool {
+  -fx-opacity: 0.92;
+}
+
+/* Empty dropzones still need to receive drops, so give them some height. */
+.manual-team-dropzone {
+  -fx-min-height: 60;
+}
+
+.manual-team-player-row {
+  -fx-padding: 2 4 2 4;
+  -fx-background-radius: 3;
+  -fx-cursor: hand;
+}
+
+.manual-team-player-row:hover {
+  -fx-background-color: rgba(255, 255, 255, 0.06);
+}
+
+/* Highlight a column while a player is dragged over it. */
+.manual-team-drop-hover {
+  -fx-border-color: rgba(180, 220, 80, 0.9);
+  -fx-border-width: 2;
+  -fx-border-radius: 4;
+}
+
+/* The host row is locked to Team 1 — not draggable; show it as pinned. */
+.manual-team-host-locked {
+  -fx-cursor: default;
+  -fx-opacity: 0.95;
+}
+
+.manual-team-host-tag {
+  -fx-text-fill: #888888;
+  -fx-font-size: 0.85em;
+}
+
+.manual-team-preview {
+  -fx-font-weight: bold;
+}
+
+/* Inline "knocking on door" row — non-reserved player asking the host to let
+   them in. The icon replaces the status dot; tick/cross buttons replace the
+   host's remove-X. Icon is a door silhouette with a small knob hole and an
+   arrow pointing right out of the doorway (matches the "let me in / leaving
+   the doorway with permission" visual cue). The icon uses the existing
+   .icon base class which paints with -fx-text-background-color and gives
+   it 16x16 sizing; we tweak padding for a slightly tighter fit. */
+.knock-icon {
+  -fx-shape: "M 80 80 L 540 80 L 540 944 L 80 944 Z M 460 460 L 460 540 L 510 540 L 510 460 Z M 560 400 L 780 400 L 780 280 L 980 512 L 780 744 L 780 624 L 560 624 Z";
+  -fx-padding: 0.5em;
+}
+
+.reserved-player-knock-approve,
+.reserved-player-knock-dismiss {
+  -fx-padding: 0 6 0 6;
+  -fx-font-size: 0.85em;
+  -fx-font-weight: bold;
+}
+
+.reserved-player-knock-approve {
+  -fx-text-fill: #2e7d32;
+}
+
+.reserved-player-knock-dismiss {
+  -fx-text-fill: #c62828;
+}
+
+/* Tooltips spawned by the reserved-slots UI use the default JavaFX styling
+   which renders at ~9pt — too small. Bump to the normal app font size so
+   the hover text is actually legible. */
+.reserved-slots-tooltip {
+  -fx-font-size: 1.0em;
+}
+
+.reserved-players-empty {
+  -fx-opacity: 0.7;
+  -fx-font-style: italic;
+}
+
+/* Per-player status dot. 10x10 circle. Offline + idle players render no
+   dot at all (handled in the controller). The four shown states encode
+   "which game?" via color (green = this game, amber = other game) and
+   "what phase?" via fill (ring = lobby/staging, filled = launched/live). */
+.reserved-player-status-dot {
+  -fx-background-radius: 5;
+  -fx-border-radius: 5;
+}
+
+/* In THIS game, still in lobby/battleroom — green ring. */
+.reserved-player-status-dot.status-in-this-game-staging {
+  -fx-background-color: transparent;
+  -fx-border-color: #4caf50;
+  -fx-border-width: 2;
+}
+
+/* In THIS game, launched — green filled. */
+.reserved-player-status-dot.status-in-this-game-live {
+  -fx-background-color: #4caf50;
+}
+
+/* In some OTHER game, still in lobby/battleroom — amber ring. */
+.reserved-player-status-dot.status-in-other-game-staging {
+  -fx-background-color: transparent;
+  -fx-border-color: #ffb300;
+  -fx-border-width: 2;
+}
+
+/* In some OTHER game, launched — amber filled. */
+.reserved-player-status-dot.status-in-other-game-live {
+  -fx-background-color: #ffb300;
+}
+
+/***************** Game Card *****************/
+
+.game-card .lock-icon {
+  -fx-font-size: 2em;
+  -fx-effect: dropshadow(gaussian, black, 5, 0.5, 0, 0);
+}
+
+.game-card .card-title {
+  -fx-font-size: 1.2em;
+}
+
+/* Highlight a game-card title that mentions the current player.
+   Applied by GameTileController whenever the title substring-matches
+   the user's login (typical case: tournament titles like
+   "[test] Alice vs Me"). */
+.game-card .card-title.contains-me {
+  -fx-text-fill: #ffb74d;
+  -fx-font-weight: bold;
+}
+
+/* Same treatment inside the games TableView's title column. */
+.table-cell.contains-me {
+  -fx-text-fill: #ffb74d;
+  -fx-font-weight: bold;
+}
+
+.table-row-cell {
+  -fx-border-color: null;
+  -fx-border-width: 0;
+}
+
+/************** Dialog ***********/
+
+.dialog-framed {
+  -fx-background-color: -fx-background;
+  -fx-text-background-color: -fx-light-text-color;
+  -fx-background-insets: 0 0 0 0;
+  -fx-border-width: 1;
+  -fx-background-radius: 1;
+  -fx-border-radius: 1;
+  -fx-border-color: #636363;
+}
+
+/************ GalacticWar ********/
+.galactic-war-background {
+    -fx-background-image: url("images/galactic_war_bg2.jpg");
+    -fx-background-repeat: no-repeat;
+    -fx-background-position: center;
+    -fx-background-size: cover;
+    -fx-opacity: 0.2;
+}
+
+/* ===== Ladder Points — combat rewards (replay detail + post-game score screen) ===== */
+.score-screen {
+  -fx-background-color: -fx-base;
+}
+/* Banner header — a dark plate the hero reward sits on, ruled off from the scoreboard. */
+.score-screen-header {
+  -fx-background-color: linear-gradient(to bottom, derive(-fx-base, 6%), derive(-fx-base, -14%));
+  -fx-border-color: transparent transparent -fx-accent transparent;
+  -fx-border-width: 0 0 1.5 0;
+}
+.score-screen-title {
+  -fx-font-size: 1.05em;
+  -fx-font-weight: bold;
+  -fx-text-fill: derive(-fx-accent, 10%);
+  -fx-letter-spacing: 3;
+}
+.score-screen-state {
+  -fx-text-fill: derive(-fx-text-base-color, -25%);
+}
+.score-screen-hero {
+  -fx-padding: 6 0 0 0;
+}
+/* The hero: the viewer's own banked LP, the one big number on the screen. */
+.score-screen-hero-lp {
+  -fx-font-size: 3.0em;
+  -fx-font-weight: bold;
+  -fx-text-fill: -fx-accent;
+  -fx-effect: dropshadow(gaussian, derive(-fx-accent, -20%), 14, 0.2, 0, 0);
+}
+.score-screen-hero-sub {
+  -fx-text-fill: derive(-fx-text-base-color, -20%);
+  -fx-padding: 0 0 0 2;
+}
+.score-screen-scroll {
+  -fx-background-color: transparent;
+}
+.score-screen-scroll > .viewport {
+  -fx-background-color: transparent;
+}
+.score-screen-body {
+  -fx-padding: 14 22 10 22;
+}
+.score-screen-actions {
+  -fx-border-color: -divider-color transparent transparent transparent;
+  -fx-border-width: 1 0 0 0;
+}
+.score-screen-mute {
+  -fx-background-color: transparent;
+  -fx-text-fill: derive(-fx-text-base-color, -35%);
+}
+
+/* ===== Combat Score -> LP scoreboard (Battle Report + replay detail) ===== */
+.combat-rewards {
+  -fx-spacing: 2;
+  -fx-padding: 2 0 6 0;
+}
+/* Small uppercase section label — encodes "this block is the combat-to-LP ledger". */
+.rewards-eyebrow {
+  -fx-font-size: 0.9em;
+  -fx-font-weight: bold;
+  -fx-letter-spacing: 2;
+  -fx-text-fill: derive(-fx-accent, 5%);
+  -fx-padding: 10 0 2 0;
+}
+.rewards-caption {
+  -fx-font-size: 0.92em;
+  -fx-text-fill: derive(-fx-text-base-color, -35%);
+  -fx-padding: 0 0 4 0;
+}
+/* Clickable "?" badge next to the section title — opens the scoreboard glossary. */
+.rewards-help-icon {
+  -fx-min-width: 16;
+  -fx-min-height: 16;
+  -fx-alignment: center;
+  -fx-font-size: 0.72em;
+  -fx-font-weight: bold;
+  -fx-text-fill: -fx-accent;
+  -fx-background-radius: 8;
+  -fx-border-radius: 8;
+  -fx-border-color: -fx-accent;
+  -fx-border-width: 1;
+  -fx-cursor: hand;
+}
+.rewards-help-icon:hover {
+  -fx-text-fill: -fx-base;
+  -fx-background-color: -fx-accent;
+}
+/* Floating glossary card shown on click. */
+.rewards-help {
+  -fx-spacing: 8;
+  -fx-padding: 14;
+  -fx-background-radius: 6;
+  -fx-background-color: linear-gradient(to bottom, derive(-fx-base, -8%), derive(-fx-base, -22%));
+  -fx-border-color: -fx-accent;
+  -fx-border-width: 1;
+  -fx-border-radius: 6;
+  -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.8), 18, 0, 0, 6);
+}
+.rewards-help-title {
+  -fx-font-weight: bold;
+  -fx-font-size: 1.05em;
+  -fx-text-fill: -fx-accent;
+  -fx-padding: 0 0 2 0;
+}
+.rewards-help-row {
+  -fx-spacing: 1;
+}
+.rewards-help-term {
+  -fx-font-weight: bold;
+  -fx-text-fill: derive(-fx-text-base-color, 10%);
+}
+.rewards-help-desc {
+  -fx-font-size: 0.92em;
+  -fx-text-fill: derive(-fx-text-base-color, -25%);
+}
+.scoreboard {
+  -fx-hgap: 14;
+  -fx-vgap: 3;
+  -fx-padding: 2 0 2 0;
+}
+.scoreboard-col-header {
+  -fx-font-size: 0.82em;
+  -fx-font-weight: bold;
+  -fx-letter-spacing: 1;
+  -fx-text-fill: derive(-fx-text-base-color, -45%);
+  -fx-padding: 0 0 3 0;
+}
+.scoreboard-team-banner {
+  -fx-font-weight: bold;
+  -fx-text-fill: -fx-accent;
+  -fx-padding: 8 6 4 6;
+  -fx-border-color: transparent transparent derive(-fx-accent, -45%) transparent;
+  -fx-border-width: 0 0 1 0;
+}
+.scoreboard-name {
+  -fx-font-size: 1.1em;
+}
+.scoreboard-score {
+  -fx-font-size: 1.05em;
+  -fx-text-fill: derive(-fx-text-base-color, -8%);
+}
+.scoreboard-term {
+  -fx-font-size: 1.0em;
+  -fx-text-fill: derive(-fx-text-base-color, -30%);
+}
+/* The banked LP — the right-hand anchor of every row, what the Combat Score buys. */
+.scoreboard-lp {
+  -fx-font-size: 1.05em;
+  -fx-font-weight: bold;
+  -fx-text-fill: -fx-accent;
+}
+
+/* Medals earned — icon + name pills instead of a comma list. */
+.medal-award-row {
+  -fx-padding: 4 0 0 0;
+}
+.medal-award-name {
+  -fx-text-fill: derive(-fx-text-base-color, -15%);
+}
+.medal-chips {
+  -fx-hgap: 6;
+  -fx-vgap: 4;
+}
+.medal-chip {
+  -fx-spacing: 5;
+  -fx-padding: 2 8 2 4;
+  -fx-background-radius: 11;
+  -fx-background-color: derive(-fx-base, -16%);
+  -fx-border-color: derive(-fx-accent, -40%);
+  -fx-border-width: 1;
+  -fx-border-radius: 11;
+}
+.medal-chip-label {
+  -fx-font-size: 0.95em;
+}
+
+/* ===== Ladder Points — medal cabinet (User Info display case) ===== */
+.medal-cabinet {
+  -fx-padding: 16;
+  -fx-background-radius: 6;
+  -fx-background-color: linear-gradient(to bottom, derive(-fx-base, -16%), derive(-fx-base, -34%));
+  -fx-border-color: -fx-accent;
+  -fx-border-width: 1.5;
+  -fx-border-radius: 6;
+  -fx-effect: innershadow(gaussian, rgba(0, 0, 0, 0.7), 18, 0, 0, 4);
+}
+.medal-slot {
+  -fx-padding: 10 8 8 8;
+  -fx-min-width: 92;
+  -fx-background-radius: 5;
+  -fx-background-color: radial-gradient(center 50% 38%, radius 75%, derive(-fx-base, 10%), derive(-fx-base, -24%));
+  -fx-border-color: derive(-fx-accent, -45%);
+  -fx-border-width: 1;
+  -fx-border-radius: 5;
+  -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.55), 8, 0, 0, 2);
+}
+.medal-slot.earned {
+  -fx-border-color: -fx-accent;
+}
+.medal-slot.locked {
+  -fx-opacity: 0.38;
+  -fx-effect: null;
+}
+.medal-slot.selectable {
+  -fx-cursor: hand;
+}
+.medal-slot.selectable:hover {
+  -fx-background-color: radial-gradient(center 50% 38%, radius 75%, derive(-fx-accent, 30%), derive(-fx-base, -18%));
+}
+.medal-slot.featured {
+  -fx-border-color: -fx-accent;
+  -fx-border-width: 2.5;
+  -fx-effect: dropshadow(gaussian, -fx-accent, 12, 0.2, 0, 0);
+}
+.featured-medal {
+  -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.6), 6, 0, 0, 1);
+}
+.medal-name {
+  -fx-font-size: 0.85em;
+  -fx-padding: 4 0 0 0;
+}
+.medal-count {
+  -fx-font-size: 0.85em;
+  -fx-font-weight: bold;
+  -fx-text-fill: -fx-accent;
+}
+.medal-section-earned {
+  -fx-font-size: 1.0em;
+  -fx-font-weight: bold;
+  -fx-text-fill: -fx-accent;
+  -fx-padding: 2 0 2 2;
+}
+.medal-section-header {
+  -fx-font-size: 0.82em;
+  -fx-font-weight: bold;
+  -fx-text-fill: -fx-text-base-color;
+  -fx-opacity: 0.6;
+  -fx-padding: 8 0 0 2;
+}
+.medal-section-row {
+  -fx-padding: 0 0 2 0;
+}
+.rating-change-label {
+  -fx-font-size: 9px;
+}
+.rating-change-label:positive {
+  -fx-text-fill: -good;
+}
+.rating-change-label:negative {
+  -fx-text-fill: -bad;
+}

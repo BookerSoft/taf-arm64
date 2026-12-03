@@ -1,0 +1,298 @@
+/*****************
+
+All the following applies to the content of a WebViews (chat, news), therefore it's default CSS.
+
+*****************/
+
+html, body {
+  /*background: #212121;*/
+  background-color: transparent;
+  margin: 0;
+  padding: 0;
+  /* Use same as -fx-light-text-color */
+  color: #DCDCDC;
+  font-family: 'System', 'sans-serif';
+  font-size: 14px;
+}
+
+/* Style the scrollbar in CSS so WebKit draws it itself. JavaFX-WebKit's native scrollbar (drawn via a JavaFX
+   ScrollBar widget) repaints from a WebKit timer ~6-13x/s for as long as the page overflows, even when idle; with
+   -Dprism.dirtyopts=false each of those repaints redraws the whole window (measured: render thread 2% -> 11-25%). */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(160, 160, 160, 0.5);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(200, 200, 200, 0.7);
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+a {
+  /* Use same as -fx-accent */
+  color: #2b71d9;
+  text-decoration: none;
+}
+
+/***************** Search (WebView) *****************/
+.highlight {
+  background-color: rgba(255, 255, 0, 0.7);
+  color: black;
+  border-radius: 3px;
+}
+
+/***************** Chat (WebView) *****************/
+
+.chat-section {
+  overflow: hidden;
+  width: 100%;
+}
+
+.text {
+  word-break: break-word;
+}
+
+.chat-section.extended {
+  padding: 1em;
+  /* Same color as -divider-color */
+  border-bottom: 1px solid #424242;
+}
+
+img.avatar,
+img.country-flag {
+  margin-left: 1px;
+  margin-right: 0.2em;
+}
+
+.chat-section.extended img.avatar[src=""],
+.chat-section.extended img.country-flag[src=""] {
+  display: none;
+  padding: 0;
+  margin: 0;
+}
+
+.chat-section-head {
+  margin-bottom: 0.2em;
+  width: 100%;
+}
+
+.chat-section .clan-tag:empty {
+  display: none;
+}
+
+.chat-section.extended img.avatar,
+.chat-section.extended img.country-flag,
+.chat-section.extended .author {
+  display: inline-block;
+  vertical-align: middle;
+}
+
+.chat-section .username {
+  /* Same as -primary-text-color */
+  color: #fafafa;
+  cursor: pointer;
+  font-weight: bold;
+  font-family: "Consolas";
+}
+
+.chat-section.extended .username {
+  margin-right: 0.5em;
+  font-family: "Consolas";
+}
+
+.chat-section .username:hover {
+  text-decoration: underline;
+  font-family: "Consolas";
+}
+
+.chat-section .clan-tag {
+  /* Use same as -fx-light-text-color */
+  color: #DCDCDC;
+  cursor: pointer;
+}
+
+.chat-section .clan-tag:hover {
+  text-decoration: underline;
+}
+
+.chat-section .time {
+  /* Same as -fx-mid-text-color */
+  color: #757575;
+  font-size: 10px;
+}
+
+.chat-section .text {
+  /* Use same as -fx-light-text-color */
+  color: #DCDCDC;
+}
+
+.chat-section.extended .text {
+  padding-left: 1em;
+}
+
+.chat-section.compact .text {
+  padding-left: .2em;
+}
+
+.chat-section.compact {
+  padding: 0 .25em;
+}
+
+.chat-section.compact,
+.chat-section.compact .messages-wrapper {
+  width: 100%;
+  vertical-align: top;
+}
+
+.chat-section.compact img.avatar[src=""],
+.chat-section.compact img.country-flag[src=""] {
+  visibility: hidden;
+}
+
+.chat-section.compact td.decoration {
+  white-space: nowrap;
+  vertical-align: top;
+}
+
+.chat-section.compact td.author {
+  vertical-align: top;
+  text-align: left;
+  min-width: 130px;
+  max-width: 130px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chat-section.compact td.decoration * {
+  vertical-align: middle;
+  line-height: 1em;
+}
+
+.chat-section.compact .text {
+  display: block;
+  width: 100%;
+}
+
+.chat-section.compact td.author,
+.chat-section.compact td.time {
+  white-space: nowrap;
+  vertical-align: top;
+}
+
+.chat-section.compact .avatar {
+  min-width: 40px;
+}
+
+.chat-section.compact .country-flag {
+  min-width: 16px;
+}
+
+.chat-section.text.action {
+  font-style: italic;
+}
+
+/* "→ Bob joined the channel" / "← Bob left the channel" lines in channel chat: quieter than messages. */
+.chat-status-line {
+  /* Between -fx-mid-text-color and -fx-light-text-color */
+  color: #9E9E9E;
+  font-size: 12px;
+  font-style: italic;
+}
+
+/* Takes the remaining width like .messages-wrapper does, leaving the time cell its natural width. */
+.chat-status-line td.status-text {
+  width: 100%;
+  vertical-align: top;
+}
+
+.chat-status-line .time {
+  font-style: normal;
+}
+
+/* An extended section's 1em padding and divider would make a one-line notice look like a message. */
+.chat-section.extended.chat-status-line {
+  padding: .25em 1em;
+  border-bottom: none;
+}
+
+.chat-status-line .username {
+  cursor: pointer;
+}
+
+.chat-status-line .username:hover {
+  text-decoration: underline;
+}
+
+.chat-status-line.joined .status-arrow {
+  color: #66BB6A;
+  font-style: normal;
+}
+
+.chat-status-line.left .status-arrow {
+  color: #757575;
+  font-style: normal;
+}
+
+.chat-section.text.unread {
+  font-style: bold;
+}
+
+.username.friend {
+  color: #16B7EB;
+}
+
+.username.foe {
+  /* Same as -bad */
+  color: #f44336;
+}
+
+.username.moderator {
+  color: #FFFFFF;
+}
+
+.username.chat_only {
+  color: #808080;
+}
+
+/* Username and mentions */
+
+.self,
+.username.self {
+  color: #FFA500;
+}
+
+/***************** News (WebView) *****************/
+
+html.news-detail {
+  padding: 20px;
+}
+
+.news-detail img {
+  display: block;
+  max-width: 100%;
+  height: auto !important;
+}
+
+/***************** Tournaments (WebView) *****************/
+
+html.tournament {
+  padding: 20px;
+}
+
+.tournament th {
+  text-align: left;
+}
+
+.tournament img {
+  background: rgba(255, 255, 255, .1);
+}

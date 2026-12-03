@@ -1,0 +1,659 @@
+import com.install4j.gradle.Install4jTask
+import org.gradle.internal.os.OperatingSystem
+import java.security.MessageDigest
+import java.util.regex.Pattern
+
+buildscript {
+  repositories {
+    mavenCentral()
+  }
+}
+
+plugins {
+  id 'org.springframework.boot' version '2.7.15'
+  id "com.install4j.gradle" version "10.0.6"
+  id "de.undercouch.download" version "5.4.0"
+  id 'jacoco'
+  id 'java'
+  id 'distribution'
+}
+
+tasks.withType(Test) {
+  String ANSI_BOLD_WHITE = "\u001B[0;1m";
+  String ANSI_RESET = "\u001B[0m";
+  String ANSI_BLACK = "\u001B[30m";
+  String ANSI_RED = "\u001B[31m";
+  String ANSI_GREEN = "\u001B[32m";
+  String ANSI_YELLOW = "\u001B[33m";
+  String ANSI_BLUE = "\u001B[34m";
+  String ANSI_PURPLE = "\u001B[35m";
+  String ANSI_CYAN = "\u001B[36m";
+  String ANSI_WHITE = "\u001B[37m";
+  String CHECK_MARK = "\u2713";
+  String NEUTRAL_FACE = "\u0CA0_\u0CA0";
+  String X_MARK = "\u274C";
+  String indent = '\t';
+
+  def outputCache = new HashMap<TestDescriptor, List<String>>()
+
+  beforeTest { TestDescriptor descriptor -> outputCache.put(descriptor, new ArrayList()) }
+
+  onOutput { TestDescriptor descriptor, TestOutputEvent testOutputEvent ->
+
+    def outputLines = outputCache.get(descriptor)
+    if (outputLines != null) {
+      outputLines.add(testOutputEvent.getMessage())
+    }
+  }
+
+  afterTest { TestDescriptor descriptor, TestResult result ->
+    if (result.failedTestCount > 0) {
+      String output = outputCache.remove(descriptor).join(indent)
+
+
+      def nameParts = descriptor.parent.name.split("\\.")
+      def simpleParentName  = nameParts[nameParts.length - 1]
+
+      out.println()
+      out.println(simpleParentName + " > " + descriptor.name + " STANDARD_OUT")
+      out.println(indent + output)
+      out.println()
+    }
+  }
+
+  afterSuite { desc, result ->
+    if (!desc.parent) { // will match the outermost suite
+      def failStyle = ANSI_RED
+      def skipStyle = ANSI_YELLOW
+      def summaryStyle = ANSI_WHITE
+
+      switch (result.resultType) {
+        case TestResult.ResultType.SUCCESS:
+          summaryStyle = ANSI_GREEN;
+          break;
+        case TestResult.ResultType.FAILURE:
+          summaryStyle = ANSI_RED;
+          break;
+      }
+
+      out.println("--------------------------------------------------------------------------");
+      out.println("Results: " + summaryStyle + " ${result.resultType} " + ANSI_RESET
+              + " (${result.testCount} tests, "
+              + ANSI_GREEN + " ${result.successfulTestCount} passed " + ANSI_RESET
+              + ", " + failStyle + " ${result.failedTestCount} failed " + ANSI_RESET
+              + ", " + skipStyle + " ${result.skippedTestCount} skipped " + ANSI_RESET
+              + ")");
+      out.println("--------------------------------------------------------------------------");
+    }
+  }
+
+}
+
+//Specify jacoco version to work with target java version
+jacoco {
+  toolVersion = "0.8.9"
+}
+
+apply plugin: 'java'
+apply plugin: 'org.springframework.boot'
+apply plugin: 'io.spring.dependency-management'
+apply plugin: 'distribution'
+
+
+sourceCompatibility = JavaVersion.VERSION_19
+targetCompatibility = JavaVersion.VERSION_19
+
+// These are read from gradle.properties
+version "${version}"
+project.ext.javafxPlatform = "${javafxPlatform}"
+
+bootJar.enabled = false
+jar.enabled = true
+
+if (javafxPlatform == "unspecified") {
+  switch (OperatingSystem.current()) {
+    case OperatingSystem.LINUX:
+      project.ext.javafxPlatform = "linux"
+      break
+    case OperatingSystem.MAC_OS:
+      project.ext.javafxPlatform = "mac"
+      break
+    case OperatingSystem.WINDOWS:
+      project.ext.javafxPlatform = "win"
+      break
+  }
+  def osArch = System.getProperty("os.arch")
+  if (osArch.equals("x86")) {
+    project.ext.javafxPlatform += "-x86";
+  } else if (osArch.equals("aarch64") || osArch.equals("arm64")) {
+    // JavaFX publishes linux-aarch64 and mac-aarch64 classifiers
+    project.ext.javafxPlatform += "-aarch64";
+  }
+  println "OS is: ${OperatingSystem.current()}"
+  println "Architecture is: ${System.getProperty("os.arch")}"
+  println "Data model is: ${System.getProperty("sun.arch.data.model")}"
+  println "Platform is: ${project.ext.javafxPlatform}"
+}
+
+
+compileJava.dependsOn(processResources)
+processResources {
+  filesMatching('**/application.yml') {
+    filter {
+      it.replace('#faf-client.version#', project.version.toString())
+    }
+  }
+}
+
+configurations {
+  compile.exclude module: "assertj-core"
+}
+
+jacocoTestReport {
+  reports {
+    xml.getRequired().set(true)
+    html.getRequired().set(false)
+  }
+}
+
+compileTestJava {
+  // The test suite has many pre-existing broken tests that reference
+  // classes/methods removed in this fork. Only compile the packages
+  // whose tests we have actively maintained and which are known to
+  // compile cleanly.
+  include '**/player/**'
+  include '**/tournament/**'
+  // Ladder Points (LADDER_POINTS_DESIGN.md) — new, self-contained package.
+  include '**/ladder/**'
+  // Self-contained, maintained tests for the crash-resilient game-log upload (marker + log tailing).
+  // Scoped to the single files so they don't pull in broken siblings in those packages.
+  include '**/game/GameLogUploadMarkerTest.java'
+  include '**/game/ManualTeamArrangementControllerTest.java'
+  // Self-contained "beat the model" scoreboard card (LIVE_PRICING_DESIGN.md §6) — FXML load + aggregation.
+  include '**/wager/WagerBotPnlControllerTest.java'
+  // Live wagering tab: FXML wiring, share-count buy preview, game-over/settlement indication,
+  // and selection surviving navigation.
+  include '**/wager/WagerControllerTest.java'
+  // Self-contained team-card test (covers the friend/foe-icons-in-team-cards toggle).
+  include '**/game/TeamCardControllerTest.java'
+  include '**/game/ManageGameControllerTest.java'
+  // Self-contained position-preselection start-order test (pure static helper).
+  include '**/game/PositionRequestOrderTest.java'
+  include '**/rating/JSkillsRatingServiceConstrainedTest.java'
+  // Self-contained skill-rating tier hysteresis (LADDER_POINTS_DESIGN §13.2.3); no broken siblings pulled in.
+  include '**/leaderboard/RatingTierServiceTest.java'
+  // Pins the JS string escaping that replaced JSObject.call in the chat WebView (the fleet's
+  // biggest JVM-crash source) and closes the backslash-escape hole in the old quoting.
+  include '**/chat/ChatJsQuoteTest.java'
+  include '**/util/LogTailUtilTest.java'
+  // Pins the team-card aggregate: one unplaced player must not invert which team reads as stronger
+  // (the game-192813 regression). Self-contained, pure static helper.
+  include '**/util/RatingUtilTest.java'
+  // Replay mod-version resolution behind the vault card / detail labels. Scoped to the one file so
+  // it doesn't pull in the broken ModServiceTest beside it.
+  include '**/mod/ModServiceModVersionTest.java'
+  // Pins the redaction that keeps the API access token (argv --hashtoken and the
+  // /set_hash_api_token console push) out of the world-readable client.log.
+  include '**/util/LogRedactUtilTest.java'
+  // Self-contained Ed25519 update-signature verifier test (no broken siblings in update/).
+  include '**/update/UpdateSignatureVerifierTest.java'
+  // Watch-in-browser live viewer: watch menu, viewer URL composition, local asset server (Contract A).
+  include '**/vault/replay/WatchButtonControllerTest.java'
+  // Encrypted local demo recovery: decrypts a fixture produced by the Delphi recorder itself,
+  // so the ChaCha20 port, the 326-byte preamble layout and the body-relative offset are all covered.
+  include '**/replay/LocalDemoSealServiceTest.java'
+  include '**/replay/BrowserWatchServiceTest.java'
+  // Pins the replay download name against the server's TADA upload naming (tada_service.py);
+  // pure formatter, no broken siblings pulled in.
+  include '**/replay/CanonicalReplayNameTest.java'
+  // OA 'version not allowed' refusal text worded by Engine updates setting (#16)
+  include '**/remote/OaVersionRefusalTextTest.java'
+  include '**/replay/ReplayArchiveWriterTest.java'
+  include '**/replay/ReplayDownloadControlsTest.java'
+  // Country flags: guards that every country we offer actually has a flag image
+  // (Kosovo/XK is GeoIP-only, so Locale.getISOCountries() misses it).
+  include '**/chat/CountryFlagServiceTest.java'
+  include '**/chat/KittehGhostQuitTest.java'
+  // Join/leave events behind the "→ Bob joined the channel" chat lines (issue #110).
+  include '**/chat/KittehJoinLeaveEventTest.java'
+  include '**/chat/KittehRejoinOnReconnectTest.java'
+  // Replacements for the two Kitteh listeners this ircd defeats (bare-prefix NICK,
+  // and the 433 fallback that renames us off a nick we already hold).
+  include '**/chat/TafNickListenerTest.java'
+  include '**/chat/TafNickRejectedListenerTest.java'
+  include '**/chat/KittehNickRekeyTest.java'
+  // Pins that a dropped connection keeps the channel tab (and its message history) open:
+  // clearing the user list removes us too, which read as us leaving the channel.
+  include '**/chat/ChatControllerTest.java'
+  // Open Annihilation engine support: policy, command lines, installer, launch-server protocol.
+  include '**/fa/oa/**'
+  // Library mods (OA Library games): discovery over temp folders and canned --list-content output, .oalaunch writer, commands.
+  include '**/library/**'
+  // Which games the custom games list shows (Library mod games have no map archive).
+  include '**/game/CustomGamesListingTest.java'
+  include '**/game/StagingConsoleCommandsTest.java'
+  include '**/game/StagingUpdateRatingTypeTest.java'
+  // Install dialog: the Open Annihilation engine section is shown only when the server offers it for the mod.
+  include '**/mod/FeaturedModInstallControllerEngineTest.java'
+  // Engine updates setting: saved TAF_MANAGED/EXISTING preferences migrate to TAF/OWN_INSTALL.
+  include '**/preferences/EngineUpdatesMigrationTest.java'
+  include '**/assetserver/**'
+  // Friend/foe dialog behind the "+" on the chat Friends / Foes headers (issue #44): paging, filtering, add/remove.
+  include '**/chat/SocialPlayerPickerControllerTest.java'
+  // Chat image paste upload (issue #51): multipart Imgur upload, error status and max-size rejection.
+  include '**/uploader/**'
+  // Featured-mod archive extraction, incl. the pure-Java fallback used on arm64 (no 7-Zip-JBinding natives).
+  include '**/mod/FeaturedModArchiveExtractorTest.java'
+  // Which helper flavour / wine prefix each host uses (Linux ELF, macOS .exe via wine, Windows .exe).
+  include '**/fa/HostPlatformTest.java'
+  // Test base classes / shared utilities — required by tests in the
+  // included packages above. Don't include broken siblings of these.
+  include '**/test/AbstractPlainJavaFxTest.java'
+  exclude '**/PlayerBuilder.java'
+}
+
+test {
+  useJUnitPlatform()
+  systemProperties = [
+          'junit.jupiter.execution.parallel.enabled': true
+  ]
+  testLogging {
+    exceptionFormat = 'full'
+  }
+}
+
+configurations {
+  codacy
+  discordRpcRaw
+}
+
+task stripDiscordRpcJna(type: Jar) {
+  group "native dependencies"
+  description "discord-rpc without its bundled (x86-only, outdated) copy of JNA"
+  archiveFileName = "discord-rpc-1.6.2-jna-nojna.jar"
+  destinationDirectory = file("${buildDir}/libs-patched")
+  from({ zipTree(configurations.discordRpcRaw.singleFile) }) {
+    exclude 'com/sun/jna/**'
+    exclude 'META-INF/*.SF', 'META-INF/*.RSA', 'META-INF/*.DSA'
+  }
+}
+
+
+bootRun {
+  mainClass = "com.faforever.client.Main"
+    jvmArgs = [
+            "-DnativeDir=build/resources/native",
+            "-Dprism.dirtyopts=false",
+            "-Dprism.forceGPU=true",
+            "-Xms128m",
+            "-Xmx712m",
+            "-XX:MinHeapFreeRatio=15",
+            "-XX:MaxHeapFreeRatio=33",
+            "-XX:+HeapDumpOnOutOfMemoryError",
+            "-XX:+UseStringDeduplication",
+            "-XX:ConcGCThreads=1",
+            "-XX:ParallelGCThreads=1",
+            "-XX:+UseG1GC",
+            "-javaagent:webview-patch/build/libs/webview-patch.jar",
+            "-XX:TieredStopAtLevel=1"
+    ]
+}
+
+jar {
+  manifest {
+    attributes "Main-Class": "com.faforever.client.Main",
+        "Implementation-Title": "TAF Client",
+        "Implementation-Version": archiveVersion,
+        "Implementation-Vendor": "TA Forever"
+  }
+}
+
+distributions {
+  main {
+    contents {
+      from {
+        [
+            configurations.runtimeClasspath,
+            jar
+        ]
+      }
+      exclude('**/i4jruntime*.jar')
+    }
+  }
+}
+
+install4j {
+  if (project.hasProperty('install4jHomeDir')) {
+    installDir = file(install4jHomeDir)
+  }
+  if (project.hasProperty('install4jLicense')) {
+    license = install4jLicense
+  }
+}
+
+task generateJarChecksums {
+  def outputFile = file("$buildDir/install4j/downlords-faf-client-${version}-${javafxPlatform}.txt")
+  def distLibsDir = file("$buildDir/install/${project.name}/")
+  def nativesDir = file("$buildDir/resources/native/bin")
+
+  inputs.dir distLibsDir
+  inputs.dir nativesDir
+  outputs.file outputFile
+
+  doLast {
+    if (!distLibsDir.exists()) {
+      throw new GradleException("Jar output directory does not exist: $distLibsDir")
+    }
+
+    def digest = MessageDigest.getInstance("SHA-256")
+    outputFile.text = ''
+
+    def writeHash = { String category, File f ->
+      f.withInputStream { stream ->
+        digest.reset()
+        byte[] buffer = new byte[8192]
+        int read
+        while ((read = stream.read(buffer)) != -1) {
+          digest.update(buffer, 0, read)
+        }
+        def hash = digest.digest().collect { String.format("%02x", it) }.join()
+        outputFile << "${category} ${f.name} ${hash}\n"
+      }
+    }
+
+    def processMatchingFiles = { String category, File dir, Pattern pattern ->
+      if (dir.exists() && dir.isDirectory()) {
+        dir.eachFileMatch(pattern) { File f ->
+          if (f.isFile()) {
+            writeHash(category, f)
+          }
+        }
+      }
+    }
+
+    processMatchingFiles("lib", distLibsDir, ~/.*\.jar/)
+    processMatchingFiles("natives", nativesDir, ~/.*\.exe/)
+    processMatchingFiles("natives", nativesDir, ~/[^.]+$/) // files with no extension
+
+    println "Wrote JAR checksums to: $outputFile"
+  }
+}
+
+task buildInstall4jMediaFiles(type: Install4jTask) {
+  group "distribution"
+  description 'Creates install4j media files'
+  dependsOn 'installDist'
+
+  projectFile = file('downlords-taf-client.install4j')
+  release = version
+
+  switch (project.ext.javafxPlatform) {
+    case "linux":
+      //mediaTypes = ['unixInstaller', 'unixArchive']
+      buildIds = [331]
+      break
+    case "linux-aarch64":
+      // Same contents as the x64 Unix archive (no bundled JRE; x86-64 helpers run under FEX)
+      buildIds = [2001]
+      break
+    case "mac":
+    case "mac-aarch64":
+      // Unix-style archive with the shell launcher; Windows helpers run through wine on macOS
+      buildIds = [2002]
+      break
+    case "win":
+      //mediaTypes = ['windows']
+      buildIds = [26]
+      break
+    case "win-x86":
+      //mediaTypes = ['windows']
+      buildIds = [886]
+      break
+  }
+
+  doFirst {
+    println "Building version ${version}"
+    if (!project.hasProperty('install4jHomeDir')) {
+      throw new RuntimeException('Specify install4jHomeDir in gradle.properties and set it to an install4j installation directory')
+    }
+  }
+}
+
+buildInstall4jMediaFiles.dependsOn generateJarChecksums
+generateJarChecksums.mustRunAfter installDist
+
+task downloadIceAdapter(type: Download) {
+  group "native dependencies"
+  // src "https://github.com/FAForever/java-ice-adapter/releases/download/v${faf_ice_adapter_version}/faf-ice-adapter-v${faf_ice_adapter_version}-nojfx.jar"
+  // src "https://cdn.discordapp.com/attachments/830738287752380436/1158622779256606800/faf-ice-adapter.jar?ex=6549be0c&is=6537490c&hm=e98c45e2e79fe0d67faa30dbcb3a35232d0644a882efcbf162772997875a3db5&"
+  src "https://github.com/ta-forever/java-ice-adapter/releases/download/${faf_ice_adapter_version}/faf-ice-adapter-${faf_ice_adapter_version}-nojfx.jar"
+  dest file("${buildDir}/resources/native/faf-ice-adapter.jar")
+  onlyIfNewer true
+}
+
+// Resolved platform (autodetected when -PjavafxPlatform is not given), e.g. "linux", "linux-aarch64", "win"
+def resolvedPlatform = project.ext.javafxPlatform
+
+def uidPlatform = ""
+def gpgnetPlatforms = []
+def tafPlatform = ""
+
+if (resolvedPlatform.contains("linux")) {
+  // linux-aarch64 deliberately gets the x86-64 helpers too: on arm64 they run under FEX (binfmt_misc),
+  // as does the 32-bit Windows game via wine. Swap these for native arm64 assets once they are published.
+  uidPlatform = "linux64"
+  gpgnetPlatforms = ["ubuntu-focal-x64", "win-x86"]
+  tafPlatform = "ubuntu-focal-x64"
+} else if (resolvedPlatform.contains("win") && resolvedPlatform.contains("x86")) {
+  uidPlatform = "win32"
+  gpgnetPlatforms = ["win-x86"]
+  tafPlatform = "win-x86"
+} else if (resolvedPlatform.contains("win")) {
+  uidPlatform = "win64"
+  gpgnetPlatforms = ["win-x86"]
+  tafPlatform = "win-x86"
+} else if (resolvedPlatform.contains("mac")) {
+  // No macOS builds of these helpers exist: bundle the Windows ones; the client runs every .exe through wine
+  // on macOS (see HostPlatform / WineCommand).
+  uidPlatform = "win64"
+  gpgnetPlatforms = ["win-x86"]
+  tafPlatform = "win-x86"
+} else {
+  throw new GradleException("Unsupported platform: $resolvedPlatform")
+}
+
+task downloadFafUid(type: Download) {
+  group "native dependencies"
+  src "https://github.com/ta-forever/uid/releases/download/${faf_uid_version}/faf-uid-${uidPlatform}.zip"
+  dest file("${buildDir}/resources/faf-uid-${uidPlatform}.zip")
+  onlyIfNewer true
+}
+
+task extractFafUid(type: Copy, dependsOn: [downloadFafUid]) {
+  group "native dependencies"
+  from zipTree("${buildDir}/resources/faf-uid-${uidPlatform}.zip")
+  into file("${buildDir}/resources/native")
+  doLast {
+    if (uidPlatform.contains("linux")) {
+      file("${buildDir}/resources/native/faf-uid").setExecutable(true, false)
+    }
+  }
+}
+
+gpgnetPlatforms.each { platform ->
+  def ext = platform.contains("win") ? "zip" : "tar.gz"
+  def downloadTaskName = "downloadGpgnet4Ta_${platform}"
+  def extractTaskName = "extractGpgnet4Ta_${platform}"
+  def archivePath = "${buildDir}/resources/gpgnet4ta-${platform}.${ext}"
+
+  tasks.register(downloadTaskName, Download) {
+    group = "native dependencies"
+    // src "https://github.com/ta-forever/gpgnet4ta/releases/download/${gpgnet4ta_version}/gpgnet4ta-${platform}.${ext}"
+    src "https://content.taforever.com/gpgnet4ta/${gpgnet4ta_version}/gpgnet4ta-${platform}.${ext}"
+    dest file(archivePath)
+    onlyIfNewer true
+  }
+
+  tasks.register(extractTaskName, Copy) {
+    group = "native dependencies"
+    dependsOn downloadTaskName
+    def archiveFile = file(archivePath)
+    from platform.contains("win") ? zipTree(archiveFile) : tarTree(resources.gzip(archiveFile))
+    into file("${buildDir}/resources/native")
+  }
+}
+
+task downloadTafToolbox(type: Download) {
+  group "native dependencies"
+  def ext = tafPlatform.contains("win") ? "zip" : "tar.gz"
+  src "https://github.com/ta-forever/taftoolbox/releases/download/${taftoolbox_version}/taftoolbox-${tafPlatform}.${ext}"
+  dest file("${buildDir}/resources/taftoolbox-${tafPlatform}.${ext}")
+  onlyIfNewer true
+}
+
+task extractTafToolbox(type: Copy, dependsOn: [downloadTafToolbox]) {
+  group "native dependencies"
+  def archive = file("${buildDir}/resources/taftoolbox-${tafPlatform}.${tafPlatform.contains('win') ? 'zip' : 'tar.gz'}")
+  from tafPlatform.contains('win') ? zipTree(archive) : tarTree(resources.gzip(archive))
+  into file("${buildDir}/resources/native")
+}
+
+def gpgnetTasks = gpgnetPlatforms.collectMany { platform ->
+  [
+          tasks.named("downloadGpgnet4Ta_${platform}"),
+          tasks.named("extractGpgnet4Ta_${platform}")
+  ]
+}
+
+tasks.register("downloadNativeDependencies") {
+  group = "native dependencies"
+  dependsOn downloadFafUid, extractFafUid, downloadTafToolbox, extractTafToolbox, downloadIceAdapter
+  dependsOn gpgnetTasks
+}
+
+compileJava.dependsOn 'downloadNativeDependencies'
+compileJava.dependsOn ':webview-patch:build'
+compileJava.dependsOn ':fxstage:build'
+
+task sendCoverageToCodacy(type: JavaExec, dependsOn: jacocoTestReport) {
+  main = "com.codacy.CodacyCoverageReporter"
+  classpath = configurations.codacy
+  args = ["-l", "Java", "-r", "${buildDir}/reports/jacoco/test/jacocoTestReport.xml"]
+}
+
+repositories {
+  mavenCentral()
+  maven { url "https://jitpack.io" }
+  maven { url 'https://maven.ej-technologies.com/repository' }
+  // JitPack lost the build for FAForever/faf-java-commons commit c1db3577 (HTTP 404).
+  // We host the rescued JARs ourselves; layout: <baseUrl>/<group>/<module>-<rev>.jar
+  ivy {
+    url 'https://sjc1.vultrobjects.com/deps/'
+    patternLayout {
+      artifact '[organization]/[module]-[revision].[ext]'
+    }
+    metadataSources { artifact() }
+    content {
+      includeGroup 'faf-java-commons'
+    }
+  }
+}
+
+dependencies {
+  implementation("net.sf.sevenzipjbinding:sevenzipjbinding:16.02-2.01")
+  implementation("net.sf.sevenzipjbinding:sevenzipjbinding-all-platforms:16.02-2.01")
+  implementation("com.brunomnsilva:smartgraph:2.3.0")
+
+  implementation("org.springframework.boot:spring-boot-starter:2.7.15")
+  implementation("org.springframework.boot:spring-boot-starter-cache:2.7.15")
+  implementation("org.springframework.boot:spring-boot-starter-logging:2.7.15")
+  implementation("org.springframework.boot:spring-boot-starter-websocket:2.7.15")
+  implementation("org.springframework.security.oauth.boot:spring-security-oauth2-autoconfigure:2.6.8")
+  implementation("org.springframework:spring-web:5.3.29")
+  implementation("org.springframework:spring-websocket:5.3.29")
+
+  implementation 'faf-java-commons:faf-commons-api:c1db3577'
+  implementation 'faf-java-commons:faf-commons-data:c1db3577'
+  implementation("com.google.code.gson:gson:2.8.5")
+  implementation("com.google.guava:guava:31.0.1-jre")
+  implementation("org.apache.commons:commons-compress:1.21")
+  // LZMA/LZMA2 codecs for commons-compress SevenZFile (pure-Java 7z fallback where 7-Zip-JBinding has no natives, e.g. arm64)
+  implementation("org.tukaani:xz:1.9")
+  implementation("net.java.dev.jna:jna:5.10.0")
+  implementation("net.java.dev.jna:jna-platform:5.10.0")
+  implementation("org.eclipse.jgit:org.eclipse.jgit:6.3.0.202209071007-r")
+  implementation("org.eclipse.jgit:org.eclipse.jgit.lfs:6.3.0.202209071007-r")
+  implementation("org.eclipse.jgit:org.eclipse.jgit.ssh.jsch:6.3.0.202209071007-r")
+  implementation("org.jetbrains:annotations:23.0.0")
+  implementation("com.neovisionaries:nv-i18n:1.29")
+  implementation("com.rometools:rome:1.16.0")
+  implementation("org.jsoup:jsoup:1.14.3")
+  implementation("com.nativelibs4java:bridj:0.7.0") {
+    exclude group: "com.google.android.tools", module: "dx"
+  }
+  implementation("com.github.luben:zstd-jni:1.5.0-5")
+  implementation("io.github.micheljung:nocatch:2.0")
+  implementation("org.luaj:luaj-jse:3.0.1")
+  implementation("commons-validator:commons-validator:1.7")
+  implementation("com.github.micheljung:JJsonRpc:01a7fba5f4")
+  implementation("javax.inject:javax.inject:1")
+  implementation("com.fasterxml.jackson.datatype:jackson-datatype-jsr310")
+  implementation("com.github.rutledgepaulv:q-builders:1.6")
+  implementation("com.github.nsp:JSkills:8b333ec63d")
+  implementation("com.github.jasminb:jsonapi-converter:0.11")
+  implementation("javax.annotation:javax.annotation-api:1.3.2")
+  implementation("com.github.ben-manes.caffeine:caffeine")
+  implementation("org.apache.httpcomponents:httpclient:4.5.14")
+
+  //implementation("io.github.micheljung:fxstage:0.8.3")
+  //implementation files('d:/wrk/fxstage/build/libs/fxstage-0.8.3.jar')
+  implementation(project(":fxstage"))
+
+  implementation("io.github.micheljung:jfx-waitomo-theme:0.3.0")
+  implementation("org.kitteh.irc:client-lib:8.0.0")
+
+  def javafxVersion = "19"
+  implementation("org.openjfx:javafx-base:${javafxVersion}:${project.ext.javafxPlatform}")
+  implementation("org.openjfx:javafx-controls:${javafxVersion}:${project.ext.javafxPlatform}")
+  implementation("org.openjfx:javafx-graphics:${javafxVersion}:${project.ext.javafxPlatform}")
+  implementation("org.openjfx:javafx-swing:${javafxVersion}:${project.ext.javafxPlatform}")
+  implementation("org.openjfx:javafx-fxml:${javafxVersion}:${project.ext.javafxPlatform}")
+  implementation("org.openjfx:javafx-web:${javafxVersion}:${project.ext.javafxPlatform}")
+  implementation("org.openjfx:javafx-media:${javafxVersion}:${project.ext.javafxPlatform}")
+  // discord-rpc bundles its own 2018 copy of JNA (com/sun/jna/** with x86-only natives). The launcher's lib/*
+  // classpath sorts it ahead of jna-5.10.0.jar, so on arm64 JNA itself fails to load and takes the whole
+  // Spring context down. Use a copy of the jar without the bundled JNA (see stripDiscordRpcJna).
+  discordRpcRaw("com.github.1-alex98:discord-rpc:1.6.2-jna") { transitive = false }
+  implementation(files("${buildDir}/libs-patched/discord-rpc-1.6.2-jna-nojna.jar") { builtBy 'stripDiscordRpcJna' })
+  implementation("org.controlsfx:controlsfx:11.1.1")
+  implementation("org.fxmisc.flowless:flowless:0.6.7")
+
+  implementation(project(":webview-patch"))
+  implementation("org.javassist:javassist:${project.ext['javassist.version']}")
+
+  implementation("com.install4j:install4j-runtime:10.0.3")
+
+  testImplementation("com.squareup.okhttp3:okhttp")
+  testImplementation("com.squareup.okhttp3:mockwebserver")
+  testImplementation("io.projectreactor:reactor-test")
+  testImplementation("org.testfx:testfx-core:4.0.16-alpha") {
+    exclude module: 'guava'
+  }
+  testImplementation("io.projectreactor.netty:reactor-netty:1.0.14")
+  testImplementation("org.testfx:testfx-junit:4.0.15-alpha")
+  testImplementation("com.natpryce.hamcrest:hamcrest-reflection:0.1-2")
+  testImplementation("org.springframework.boot:spring-boot-starter-test")
+  testRuntimeOnly("org.junit.vintage:junit-vintage-engine")
+  testImplementation("org.testfx:openjfx-monocle:jdk-12.0.1+2")
+
+  annotationProcessor("org.springframework.boot:spring-boot-configuration-processor")
+  annotationProcessor("org.springframework:spring-context-indexer")
+
+  def lombokVersion = "1.18.32" // version to support Java 19
+  annotationProcessor("org.projectlombok:lombok:${lombokVersion}")
+  testAnnotationProcessor("org.projectlombok:lombok:${lombokVersion}")
+  compileOnly("org.projectlombok:lombok:${lombokVersion}")
+  testCompileOnly("org.projectlombok:lombok:${lombokVersion}")
+
+  codacy("com.github.codacy:codacy-coverage-reporter:-SNAPSHOT")
+}

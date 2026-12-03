@@ -1,0 +1,55 @@
+plugins {
+  id 'java-library'
+  id("io.freefair.lombok") version "5.3.3.3"
+}
+
+apply plugin: 'java'
+
+sourceCompatibility = 1.11
+
+if (rootProject != project && rootProject.ext.has("javafxPlatform") && rootProject.ext.javafxPlatform != "unspecified") {
+  // Built as part of the client: follow the client's (possibly cross-target) platform
+  project.ext.javafxPlatform = rootProject.ext.javafxPlatform
+} else if (project.ext.javaFxPlatform == "unspecified") {
+  switch (org.gradle.internal.os.OperatingSystem.current()) {
+    case org.gradle.internal.os.OperatingSystem.LINUX:
+      project.ext.javafxPlatform = "linux"
+      break
+    case org.gradle.internal.os.OperatingSystem.MAC_OS:
+      project.ext.javafxPlatform = "mac"
+      break
+    case org.gradle.internal.os.OperatingSystem.WINDOWS:
+      project.ext.javafxPlatform = "win"
+      break
+  }
+  if (System.getProperty("os.arch").equals("x86")) {
+    project.ext.javafxPlatform += "-x86";
+  } else if (System.getProperty("os.arch").equals("aarch64") || System.getProperty("os.arch").equals("arm64")) {
+    project.ext.javafxPlatform += "-aarch64";
+  }
+  println "OS is: ${org.gradle.internal.os.OperatingSystem.current()}"
+  println "Architecture is: ${System.getProperty("os.arch")}"
+  println "Data model is: ${System.getProperty("sun.arch.data.model")}"
+  println "Platform is: ${project.ext.javafxPlatform}"
+} else {
+  project.ext.javafxPlatform = project.ext.javaFxPlatform
+}
+
+repositories {
+  mavenCentral()
+}
+
+configurations {
+  jar.archiveFileName = 'fxstage.jar'
+}
+
+dependencies {
+  api "net.java.dev.jna:jna:${jnaVersion}"
+  api "net.java.dev.jna:jna-platform:${jnaVersion}"
+  api "org.apache.logging.log4j:log4j-api:${log4j2Version}"
+
+  compileOnly "org.openjfx:javafx-base:${javaFxVersion}:${project.ext.javafxPlatform}"
+  compileOnly "org.openjfx:javafx-controls:${javaFxVersion}:${project.ext.javafxPlatform}"
+  compileOnly "org.openjfx:javafx-fxml:${javaFxVersion}:${project.ext.javafxPlatform}"
+  compileOnly "org.openjfx:javafx-graphics:${javaFxVersion}:${project.ext.javafxPlatform}"
+}

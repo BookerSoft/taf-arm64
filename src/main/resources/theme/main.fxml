@@ -1,0 +1,130 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<?import javafx.geometry.Insets?>
+<?import javafx.scene.control.Button?>
+<?import javafx.scene.control.MenuButton?>
+<?import javafx.scene.control.MenuItem?>
+<?import javafx.scene.control.SeparatorMenuItem?>
+<?import javafx.scene.control.ToggleButton?>
+<?import javafx.scene.control.ToggleGroup?>
+<?import javafx.scene.layout.AnchorPane?>
+<?import javafx.scene.layout.HBox?>
+<?import javafx.scene.layout.Pane?>
+<?import javafx.scene.layout.Region?>
+<?import javafx.scene.layout.StackPane?>
+<?import javafx.scene.layout.VBox?>
+<?import javafx.scene.control.Tooltip?>
+<StackPane fx:id="mainRoot" alignment="TOP_LEFT" minHeight="10.0" minWidth="10.0" xmlns="http://javafx.com/javafx/11.0.1" xmlns:fx="http://javafx.com/fxml/1" fx:controller="com.faforever.client.main.MainController">
+    <VBox maxHeight="1.7976931348623157E308" maxWidth="1.7976931348623157E308" minHeight="10.0" minWidth="10.0" VBox.vgrow="ALWAYS">
+        <children>
+            <HBox fx:id="mainHeaderPane" maxHeight="-Infinity" maxWidth="1.7976931348623157E308" minHeight="-Infinity" styleClass="main-navigation-top">
+                <children>
+               <HBox fx:id="leftMenuPane" minWidth="10.0">
+                  <children>
+                          <MenuButton focusTraversable="false" mnemonicParsing="false" styleClass="main-menu-button">
+                              <items>
+                                  <MenuItem onAction="#onRevealLogFolder" text="%menu.revealLogFolder" />
+                                  <SeparatorMenuItem mnemonicParsing="false" />
+                                  <MenuItem onAction="#onSubmitLogs" text="%menu.submitLogs" />
+                                  <SeparatorMenuItem mnemonicParsing="false" />
+                                  <MenuItem onAction="#onRevealGamePaths" text="%menu.revealModFolder" />
+                                  <SeparatorMenuItem mnemonicParsing="false"/>
+                                  <MenuItem disable="true" text="%menu.feedback"/>
+                                  <MenuItem onAction="#onLinksAndHelp" text="%help.title"/>
+                                  <SeparatorMenuItem mnemonicParsing="false"/>
+                                  <MenuItem onAction="#onSettingsSelected" text="%menu.settings"/>
+                                  <SeparatorMenuItem mnemonicParsing="false"/>
+                                  <MenuItem onAction="#onExitItemSelected" text="%menu.exit"/>
+                              </items>
+                          </MenuButton>
+                      <ToggleButton fx:id="newsButton" disable="true" minWidth="-Infinity" mnemonicParsing="false"
+                                    onAction="#onNavigateButtonClicked" styleClass="main-navigation-button"
+                                    text="%main.news">
+                          <toggleGroup>
+                              <ToggleGroup fx:id="mainNavigation"/>
+                          </toggleGroup>
+                      </ToggleButton>
+                      <ToggleButton fx:id="playButton" minWidth="-Infinity" mnemonicParsing="false" onAction="#onPlay"
+                                    styleClass="main-navigation-button" text="%main.play"
+                                    toggleGroup="$mainNavigation"/>
+                      <ToggleButton fx:id="galacticWarButton" disable="false" minWidth="-Infinity" mnemonicParsing="false" onAction="#onGalacticWar"
+                                    styleClass="main-navigation-button" text="%main.galacticwar"
+                                    toggleGroup="$mainNavigation"/>
+                      <ToggleButton fx:id="matchmakerButton" disable="true" minWidth="-Infinity" mnemonicParsing="false"
+                                    onAction="#onMatchmaker" styleClass="main-navigation-button"
+                                    text="%main.matchmaking" toggleGroup="$mainNavigation"/>
+                      <ToggleButton fx:id="mapButton" minWidth="-Infinity" mnemonicParsing="false"
+                                    onAction="#onNavigateButtonClicked" styleClass="main-navigation-button"
+                                    text="%main.maps" toggleGroup="$mainNavigation"/>
+                      <ToggleButton fx:id="modButton" disable="true"  minWidth="-Infinity" mnemonicParsing="false"
+                                    onAction="#onNavigateButtonClicked" styleClass="main-navigation-button"
+                                    text="%main.mods" toggleGroup="$mainNavigation"/>
+                      <ToggleButton fx:id="leaderboardsButton" minWidth="-Infinity" mnemonicParsing="false"
+                                    onAction="#onNavigateButtonClicked" styleClass="main-navigation-button"
+                                    text="%main.leaderboards" toggleGroup="$mainNavigation"/>
+                      <ToggleButton fx:id="tournamentsButton" minWidth="-Infinity" mnemonicParsing="false"
+                                    onAction="#onNavigateButtonClicked" styleClass="main-navigation-button"
+                                    text="%main.tournaments" toggleGroup="$mainNavigation"/>
+                      <ToggleButton fx:id="tutorialsButton" disable="true" minWidth="-Infinity" mnemonicParsing="false"
+                                    onAction="#onNavigateButtonClicked" styleClass="main-navigation-button"
+                                    text="%main.tutorials" toggleGroup="$mainNavigation"/>
+                      <ToggleButton fx:id="replayButton" minWidth="-Infinity" mnemonicParsing="false"
+                                    onAction="#onNavigateButtonClicked" styleClass="main-navigation-button"
+                                    text="%main.replay" toggleGroup="$mainNavigation"/>
+                      <ToggleButton fx:id="tadaButton" disable="false" minWidth="-Infinity" mnemonicParsing="false"
+                                    onAction="#onNavigateButtonClicked" styleClass="main-navigation-button"
+                                    text="%main.tada" toggleGroup="$mainNavigation"/>
+                      <ToggleButton fx:id="wagerButton" disable="false" minWidth="-Infinity" mnemonicParsing="false"
+                                    onAction="#onNavigateButtonClicked" styleClass="main-navigation-button"
+                                    text="%main.wager" toggleGroup="$mainNavigation"/>
+                  </children>
+               </HBox>
+               <MenuButton fx:id="navigationDropdown" minHeight="-Infinity" minWidth="-Infinity" />
+                    <Pane maxWidth="1.7976931348623157E308" HBox.hgrow="ALWAYS" />
+               <HBox fx:id="rightMenuPane" alignment="TOP_RIGHT" maxHeight="-Infinity" minHeight="-Infinity" minWidth="-Infinity" styleClass="right-menu">
+                   <children>
+                       <!-- Global Season Ladder / Skill Rating switch; reachable from every tab. -->
+                       <fx:include source="display_metric_toggle.fxml">
+                           <HBox.margin>
+                               <Insets right="10.0"/>
+                           </HBox.margin>
+                       </fx:include>
+                       <StackPane alignment="TOP_RIGHT" maxHeight="-Infinity">
+                           <children>
+                               <Button fx:id="notificationButton" contentDisplay="CENTER"
+                                       onAction="#onNotificationsButtonClicked" styleClass="inbox-button">
+                                   <graphic>
+                                       <StackPane>
+                                           <Region styleClass="inbox-icon"/>
+                                           <Region styleClass="badge"/>
+                                       </StackPane>
+                                   </graphic>
+                               </Button>
+                           </children>
+                           <HBox.margin>
+                               <Insets right="10.0"/>
+                           </HBox.margin>
+                       </StackPane>
+                       <Button styleClass="discord-button" onMouseClicked="#onDiscordButtonClicked">
+                           <graphic>
+                               <Region styleClass="icon,discord-icon,discord-color"/>
+                           </graphic>
+                           <tooltip>
+                               <Tooltip text="%discord.join"/>
+                           </tooltip>
+                       </Button>
+                       <fx:include source="user_button.fxml" />
+                   </children>
+                  <HBox.margin>
+                     <Insets right="135.0" />
+                  </HBox.margin>
+               </HBox>
+                </children>
+            </HBox>
+            <StackPane fx:id="contentWrapperPane" VBox.vgrow="ALWAYS">
+                <AnchorPane fx:id="contentPane" maxHeight="1.7976931348623157E308" maxWidth="1.7976931348623157E308" VBox.vgrow="ALWAYS" />
+            </StackPane>
+          <fx:include source="statusbar/status_bar.fxml" />
+        </children>
+    </VBox>
+</StackPane>
