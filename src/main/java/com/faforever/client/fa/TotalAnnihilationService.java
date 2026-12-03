@@ -377,7 +377,9 @@ public class TotalAnnihilationService {
   }
 
   private Process startTalauncher(String modTechnical, int gameGUID) throws IOException {
-    if (launchServerProcess != null &&
+    // isAlive: talauncher exits with a crashed game (seen under wine); without it the client kept reporting a
+    // "healthy" launch server that no longer listened, and every Start in the lobby failed to launch the game.
+    if (launchServerProcess != null && launchServerProcess.isAlive() &&
         launchServerKeepAliveTimerTask != null && launchServerKeepAliveTimerTask.retries == 10 &&
         preferencesService.getPreferences().getRequireUacEnabled() == this.launchServerHasUac) {
       logger.info("[startLaunchServer] already started, is healthy and should have required UAC");
