@@ -1,0 +1,61 @@
+--- a/src/main/java/com/faforever/client/fa/TotalAnnihilationService.java
++++ b/src/main/java/com/faforever/client/fa/TotalAnnihilationService.java
+@@ -138,7 +138,9 @@
+         exePath.toAbsolutePath().toString(),
+         "--registerdplay",
+         "--gamemod", gameMod,
+-        "--gamepath", gamePath.toString(),
++        // Stored in the DirectPlay lobby registry and used by dplayx to start TotalA.exe, so under wine it must be a
++        // Windows path (Z:\\...), not /Users/...
++        "--gamepath", HostPlatform.runsExeThroughWine() ? WineCommand.toWindowsPath(gamePath.toAbsolutePath()) : gamePath.toString(),
+         "--gameexe", gameExe.toString(),
+         "--logfile", logFile.toString()
+     ));
+--- a/src/main/java/com/faforever/client/fa/WineCommand.java
++++ b/src/main/java/com/faforever/client/fa/WineCommand.java
+@@ -58,6 +58,20 @@
+     return List.of("wine");
+   }
+ 
++  /**
++   * The Windows form of an absolute host path, for values a Windows program stores and later hands back to Windows
++   * APIs (e.g. the DirectPlay lobby registration's Path and CurrentDirectory). Wine maps drive Z: to the host root,
++   * so {@code /Users/me/TA} becomes {@code Z:\Users\me\TA}. Relative paths and paths that already have a drive
++   * letter are returned unchanged.
++   */
++  public static String toWindowsPath(Path path) {
++    String s = path.toString();
++    if (!s.startsWith("/")) {
++      return s;
++    }
++    return "Z:" + s.replace('/', '\\');
++  }
++
+   static Path findInApplications(Path applications) {
+     try (var entries = Files.newDirectoryStream(applications, "Wine*")) {
+       for (Path app : entries) {
+--- a/packaging/macos/make-app.sh
++++ b/packaging/macos/make-app.sh
+@@ -192,6 +192,22 @@
+ # Wine noise off unless asked for
+ export WINEDEBUG="${WINEDEBUG:--all}"
+ 
++# DirectPlay: Total Annihilation hosts and joins through DirectPlay, and wine's builtin dplayx cannot start the game
++# from the lobby. Install Microsoft's DirectPlay DLLs into the prefix once (winetricks directplay, as on Linux).
++# Wine's builtin DLLs carry "Wine builtin DLL" at offset 0x40 of their DOS stub; the native one does not.
++DPLAYX="$WINEPREFIX/drive_c/windows/syswow64/dplayx.dll"
++if [ ! -f "$DPLAYX" ] || [ "$(dd if="$DPLAYX" bs=1 skip=64 count=16 2>/dev/null)" = "Wine builtin DLL" ]; then
++  WINETRICKS="$(command -v winetricks || ls /opt/homebrew/bin/winetricks /usr/local/bin/winetricks 2>/dev/null | head -1)"
++  if [ -n "$WINETRICKS" ]; then
++    echo "--- installing DirectPlay into $WINEPREFIX with $WINETRICKS"
++    PATH="$(dirname "$WINE"):/opt/homebrew/bin:/usr/local/bin:$PATH" WINE="$WINE" WINESERVER="$(dirname "$WINE")/wineserver" \
++      "$WINETRICKS" -q directplay || echo "--- winetricks directplay failed (exit $?)"
++  else
++    echo "--- DirectPlay is not installed in $WINEPREFIX and winetricks was not found (brew install winetricks cabextract)"
++    /usr/bin/osascript -e 'display dialog "TA Forever needs Microsoft DirectPlay in its wine prefix to host and join games.\n\nInstall winetricks in Terminal with:\nbrew install winetricks cabextract\n\nthen start TA Forever again." buttons {"OK"} with icon caution with title "TA Forever"' >/dev/null &
++  fi
++fi
++
+ # The client resolves lib/ and natives/ relative to the working directory
+ cd "$RES/app" || exit 1
+ exec "$JAVA" \

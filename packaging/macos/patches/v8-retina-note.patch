@@ -1,0 +1,21 @@
+--- a/src/main/java/com/faforever/client/modtest/WineSettingsWindow.java
++++ b/src/main/java/com/faforever/client/modtest/WineSettingsWindow.java
+@@ -174,8 +174,8 @@
+         + "Windows XP. Some tools (and the Visual C++ installers) need Windows 7 or later.");
+     if (mac) {
+       retina = check("retina", yes(user.get(MAC_DRIVER, "RetinaMode"), false));
+-      row(wine, "Retina mode", retina, "Render at the display's full resolution. Usually leave off for TA: "
+-          + "the game window gets very small.");
++      row(wine, "Retina mode", retina, "Render at the display's full resolution. Leave this ON for TA: in testing "
++          + "on macOS, TA crashed 10-20 s after its loading screen with Retina mode off.");
+     }
+     int currentDpi = dpi(user);
+     List<Choice> dpis = new ArrayList<>();
+@@ -402,6 +402,7 @@
+           new Alert(Alert.AlertType.ERROR, "Saving the wine settings failed: " + failed).showAndWait();
+           return;
+         }
++        log.info("[WineSettings] saved to {}: {}", prefix, done.isEmpty() ? "nothing changed" : done);
+         status.accept(done.isEmpty() ? "Wine settings: nothing changed."
+             : "Wine settings saved (" + String.join(", ", done) + "). Takes effect for the next game you start.");
+         stage.close();

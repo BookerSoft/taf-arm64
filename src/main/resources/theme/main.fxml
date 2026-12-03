@@ -74,6 +74,9 @@
                       <ToggleButton fx:id="tadaButton" disable="false" minWidth="-Infinity" mnemonicParsing="false"
                                     onAction="#onNavigateButtonClicked" styleClass="main-navigation-button"
                                     text="%main.tada" toggleGroup="$mainNavigation"/>
+                      <ToggleButton fx:id="modTestButton" minWidth="-Infinity" mnemonicParsing="false"
+                                    onAction="#onNavigateButtonClicked" styleClass="main-navigation-button"
+                                    text="%main.modTest" toggleGroup="$mainNavigation"/>
                       <ToggleButton fx:id="wagerButton" disable="false" minWidth="-Infinity" mnemonicParsing="false"
                                     onAction="#onNavigateButtonClicked" styleClass="main-navigation-button"
                                     text="%main.wager" toggleGroup="$mainNavigation"/>

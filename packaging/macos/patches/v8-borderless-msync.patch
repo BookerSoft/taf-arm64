@@ -1,0 +1,59 @@
+--- a/src/main/java/com/faforever/client/modtest/CncDdraw.java
++++ b/src/main/java/com/faforever/client/modtest/CncDdraw.java
+@@ -123,16 +123,34 @@
+           Files.createDirectories(target);
+           continue;
+         }
+-        if (target.getFileName().toString().equalsIgnoreCase("ddraw.ini") && Files.exists(target)) {
++        boolean ini = target.getFileName().toString().equalsIgnoreCase("ddraw.ini");
++        if (ini && Files.exists(target)) {
+           continue; // keep the player's settings
+         }
+         Files.createDirectories(target.getParent());
+         Files.copy(in, target, StandardCopyOption.REPLACE_EXISTING);
++        if (ini && HostPlatform.isMac()) {
++          useBorderless(target);
++        }
+       }
+     }
+     log.info("cnc-ddraw installed into {}", folder);
+   }
+ 
++  /**
++   * Borderless (windowed=true, fullscreen=true) for a new ddraw.ini on macOS. The fullscreen modes make cnc-ddraw call
++   * ChangeDisplaySettings, which under wine's Mac driver switches the Mac's real display mode; in testing that left TA
++   * on a black screen when a game started. Borderless never touches the display mode.
++   */
++  static void useBorderless(Path ini) throws IOException {
++    CncDdrawIni settings = CncDdrawIni.read(ini);
++    settings.set("ddraw", "windowed", "true");
++    settings.set("ddraw", "fullscreen", "true");
++    settings.set("ddraw", "toggle_borderless", "true");
++    settings.set("ddraw", "toggle_upscaled", "false");
++    settings.write(ini);
++  }
++
+   /** The release's default ddraw.ini (from the cached cnc-ddraw zip, downloading it if needed). */
+   static byte[] defaultIni(Path cacheDir) throws IOException, InterruptedException {
+     Path zip = download(cacheDir);
+--- a/src/test/java/com/faforever/client/modtest/CncDdrawIniTest.java
++++ b/src/test/java/com/faforever/client/modtest/CncDdrawIniTest.java
+@@ -94,4 +94,18 @@
+     assertTrue(CncDdrawSettingsWindow.sameValue("FALSE", "false"));
+     assertFalse(CncDdrawSettingsWindow.sameValue("opengl", "auto"));
+   }
++
++  @Test
++  void borderlessSetsPresentationKeys(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
++    java.nio.file.Path ini = dir.resolve("ddraw.ini");
++    java.nio.file.Files.writeString(ini, "[ddraw]\r\nfullscreen=false\r\nwindowed=false\r\ntoggle_borderless=false\r\n"
++        + "toggle_upscaled=true\r\nrenderer=opengl\r\n");
++    CncDdraw.useBorderless(ini);
++    CncDdrawIni settings = CncDdrawIni.read(ini);
++    org.junit.jupiter.api.Assertions.assertEquals("true", settings.get("ddraw", "windowed"));
++    org.junit.jupiter.api.Assertions.assertEquals("true", settings.get("ddraw", "fullscreen"));
++    org.junit.jupiter.api.Assertions.assertEquals("true", settings.get("ddraw", "toggle_borderless"));
++    org.junit.jupiter.api.Assertions.assertEquals("false", settings.get("ddraw", "toggle_upscaled"));
++    org.junit.jupiter.api.Assertions.assertEquals("opengl", settings.get("ddraw", "renderer"));
++  }
+ }

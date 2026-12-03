@@ -135,22 +135,25 @@
               </TextField>
               <Button maxWidth="1.7976931348623157E308" mnemonicParsing="false" onAction="#onInstallPathButton" text="..."
                     GridPane.rowIndex="0" GridPane.columnIndex="2"/>
+              <Label fx:id="permissionsStatusLabel" wrapText="true" maxWidth="1.7976931348623157E308"
+                     visible="false" managed="false" GridPane.rowIndex="1" GridPane.columnIndex="1"
+                     GridPane.columnSpan="2"/>
 
               <Label maxHeight="1.7976931348623157E308"
                      maxWidth="1.7976931348623157E308" prefHeight="22.0" prefWidth="225.0"
                      text="%installFeaturedMod.commandLineLabel" wrapText="true"
-                     GridPane.rowIndex="1" GridPane.columnIndex="0"/>
+                     GridPane.rowIndex="2" GridPane.columnIndex="0"/>
               <TextField fx:id="commandLineTextField" maxWidth="1.7976931348623157E308"
                          promptText="%installFeaturedMod.commandLineTextField"
-                         GridPane.rowIndex="1" GridPane.columnIndex="1">
+                         GridPane.rowIndex="2" GridPane.columnIndex="1">
                   <tooltip><Tooltip text="%installFeaturedMod.commandLineTextField"/></tooltip>
               </TextField>
 
               <Label maxHeight="1.7976931348623157E308"
                    maxWidth="1.7976931348623157E308" prefHeight="44.0" prefWidth="225.0"
                    text="%installFeaturedMod.autoUpdateComboBox" wrapText="true"
-                   GridPane.rowIndex="2" GridPane.columnIndex="0"/>
-              <ComboBox fx:id="autoUpdateComboBox" GridPane.rowIndex="2" GridPane.columnIndex="1">
+                   GridPane.rowIndex="3" GridPane.columnIndex="0"/>
+              <ComboBox fx:id="autoUpdateComboBox" GridPane.rowIndex="3" GridPane.columnIndex="1">
                 <tooltip><Tooltip text="%installFeaturedMod.autoUpdateComboBox.tooltip" wrapText="true"/></tooltip>
               </ComboBox>
             </GridPane>

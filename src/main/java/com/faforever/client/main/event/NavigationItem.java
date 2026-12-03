@@ -20,6 +20,7 @@ public enum NavigationItem {
   TUTORIALS("theme/tutorial.fxml", "main.tutorials"),
   TOURNAMENTS("theme/tournaments/tournaments.fxml", "main.tournaments"),
   TADA("theme/tada.fxml", "main.tada"),
+  MOD_TEST("theme/mod_test.fxml", "main.modTest"),
   WAGER("theme/wager/wager.fxml", "main.wager");
 
   private static final HashMap<String, NavigationItem> fromString;

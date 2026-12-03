@@ -1,5 +1,8 @@
 package com.faforever.client.mod;
 
+import com.faforever.client.fa.GamePermissions;
+import com.faforever.client.fa.HostPlatform;
+import com.faforever.client.fa.MacGameFinder;
 import com.faforever.client.fa.oa.OaInstallationService;
 import com.faforever.client.fa.oa.OaPlatform;
 import com.faforever.client.fa.oa.OaPolicy;
@@ -66,6 +69,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -112,10 +116,13 @@ public class FeaturedModInstallController implements Controller<Node> {
   public Button oaExecutableButton;
   public Label oaStatusLabel;
   public Label oaNoWineLabel;
+  public Label permissionsStatusLabel;
 
   private FeaturedMod featuredMod;
   private Optional<CompletableFuture<Path>> installedPathFuture;
   private Stage stage;
+  /** The permissions run in progress, so a newer folder (or closing the dialog) can stop it. */
+  private AtomicBoolean permissionsCancel = new AtomicBoolean();
 
   public Parent getRoot() {
     return featuredModInstallControllerRoot;
@@ -147,6 +154,21 @@ public class FeaturedModInstallController implements Controller<Node> {
     newInstallParamsGridPane.disableProperty().bind(useExistingCheckBox.selectedProperty());
     installPathCopyToLabel.visibleProperty().bind(useExistingCheckBox.selectedProperty().not());
     installPathExistingLabel.visibleProperty().bind(useExistingCheckBox.selectedProperty());
+    // macOS: ticking "I already have X" looks for the game inside app bundles and fills in its folder
+    useExistingCheckBox.selectedProperty().addListener((obs, oldValue, selected) -> {
+      if (selected) {
+        autoFindExistingInstall();
+        fixPermissions(null);
+      } else {
+        clearPermissionsStatus();
+      }
+    });
+    // macOS/Linux: whenever "I already have X" points at a game folder, make it readable and writable for wine
+    installPathTextField.textProperty().addListener((obs, oldValue, newValue) -> {
+      if (useExistingCheckBox.isSelected()) {
+        fixPermissions(null);
+      }
+    });
 
     stage = new Stage(StageStyle.TRANSPARENT);
     stage.initModality(Modality.NONE);
@@ -213,8 +235,14 @@ public class FeaturedModInstallController implements Controller<Node> {
     if (taPrefs.getOaExecutablePath() != null) {
       oaExecutableTextField.setText(taPrefs.getOaExecutablePath().toString());
     } else {
-      // macOS: offer the app the Open Annihilation .pkg installed
-      OaPlatform.installedMacApp().ifPresent(exe -> oaExecutableTextField.setText(exe.toString()));
+      // macOS: use the app the Open Annihilation .pkg installed; the server has no macOS build to manage
+      OaPlatform.installedMacApp().ifPresent(exe -> {
+        oaExecutableTextField.setText(exe.toString());
+        if (taPrefs.getOaInstallation() == EngineUpdates.TAF) {
+          oaExistingRadioButton.setSelected(true);
+          updateOaUpdatesLabel();
+        }
+      });
     }
     updateOaStatus();
   }
@@ -291,6 +319,7 @@ public class FeaturedModInstallController implements Controller<Node> {
   }
 
   public void onCancelButton(ActionEvent actionEvent)  {
+    permissionsCancel.set(true);
     getRoot().getScene().getWindow().hide();
     installedPathFuture.ifPresent(pathCompletableFuture -> pathCompletableFuture.completeExceptionally(
         new CancellationException("User cancelled")));
@@ -314,6 +343,79 @@ public class FeaturedModInstallController implements Controller<Node> {
   }
 
   public void onConfirmButton(ActionEvent actionEvent) {
+    if (useExistingCheckBox.isSelected() && HostPlatform.runsExeThroughWine()) {
+      // fix access rights first, so the checks below see the folder as wine will
+      buttonBar.setDisable(true);
+      fixPermissions(() -> {
+        buttonBar.setDisable(false);
+        confirm();
+      });
+    } else {
+      confirm();
+    }
+  }
+
+  /**
+   * macOS/Linux, "I already have X": gives the user read/write access to the Installation Folder (directories
+   * searchable, .exe/.dll executable) and on macOS removes the download quarantine, in the background, showing the
+   * outcome under the folder field. {@code then} runs on the FX thread afterwards (also when there was nothing to do).
+   */
+  private void fixPermissions(Runnable then) {
+    permissionsCancel.set(true);
+    if (!HostPlatform.runsExeThroughWine()) {
+      if (then != null) {
+        then.run();
+      }
+      return;
+    }
+    Path folder;
+    try {
+      folder = Path.of(installPathTextField.getText().trim());
+    } catch (InvalidPathException e) {
+      folder = null;
+    }
+    if (folder == null || installPathTextField.getText().isBlank() || !Files.isDirectory(folder)) {
+      clearPermissionsStatus();
+      if (then != null) {
+        then.run();
+      }
+      return;
+    }
+    AtomicBoolean cancel = new AtomicBoolean();
+    permissionsCancel = cancel;
+    showPermissionsStatus(i18n.get("installFeaturedMod.permissions.checking"));
+    Path target = folder;
+    CompletableFuture.supplyAsync(() -> {
+      try {
+        return GamePermissions.fix(target, HostPlatform.isMac(), cancel::get).summary();
+      } catch (Exception e) {
+        log.warn("[fixPermissions] {}", target, e);
+        return i18n.get("installFeaturedMod.permissions.failed", e.getMessage());
+      }
+    }).thenAccept(summary -> Platform.runLater(() -> {
+      if (!cancel.get()) {
+        showPermissionsStatus(summary);
+      }
+      if (then != null) {
+        then.run();
+      }
+    }));
+  }
+
+  private void showPermissionsStatus(String text) {
+    permissionsStatusLabel.setText(text);
+    permissionsStatusLabel.setVisible(true);
+    permissionsStatusLabel.setManaged(true);
+  }
+
+  private void clearPermissionsStatus() {
+    permissionsCancel.set(true);
+    permissionsStatusLabel.setText("");
+    permissionsStatusLabel.setVisible(false);
+    permissionsStatusLabel.setManaged(false);
+  }
+
+  private void confirm() {
     boolean openAnnihilation = engineBox.isVisible() && oaRadioButton.isSelected();
     Path installFolder = Path.of(installPathTextField.getText());
     Path installExe = installFolder.resolve("TotalA.exe");
@@ -453,8 +555,41 @@ public class FeaturedModInstallController implements Controller<Node> {
     File result = chooser.showDialog(getRoot().getScene().getWindow());
 
     if (result != null) {
-      installPathTextField.setText(result.toString());
+      // macOS: picking a wrapper .app means the game folder inside it
+      Path picked = HostPlatform.isMac() && featuredMod != null
+          ? MacGameFinder.resolveAppBundle(result.toPath(), featuredMod.getTechnicalName(), featuredMod.getDisplayName())
+          : result.toPath();
+      installPathTextField.setText(picked.toString());
     }
+  }
+
+  /**
+   * macOS only: if the Installation Folder does not hold TotalA.exe yet, search the app bundles in
+   * /Applications, ~/Applications, ~/Desktop and ~/Downloads for it and fill in the best match.
+   */
+  private void autoFindExistingInstall() {
+    if (!HostPlatform.isMac() || featuredMod == null) {
+      return;
+    }
+    try {
+      if (Files.isRegularFile(Path.of(installPathTextField.getText().trim()).resolve("TotalA.exe"))) {
+        return;
+      }
+    } catch (InvalidPathException ignored) { }
+    String technicalName = featuredMod.getTechnicalName();
+    String displayName = featuredMod.getDisplayName();
+    CompletableFuture.supplyAsync(() -> MacGameFinder.findInstallFolder(technicalName, displayName))
+        .thenAccept(found -> found.ifPresent(folder -> Platform.runLater(() -> {
+          if (useExistingCheckBox.isSelected() && featuredMod != null
+              && technicalName.equals(featuredMod.getTechnicalName())) {
+            log.info("[autoFindExistingInstall] {} -> {}", technicalName, folder);
+            installPathTextField.setText(folder.toString());
+          }
+        })))
+        .exceptionally(e -> {
+          log.warn("Could not search for an existing install", e);
+          return null;
+        });
   }
 
   public void onInstallPackageUrlButton(ActionEvent actionEvent) {

@@ -138,7 +138,9 @@ public class TotalAnnihilationService {
         exePath.toAbsolutePath().toString(),
         "--registerdplay",
         "--gamemod", gameMod,
-        "--gamepath", gamePath.toString(),
+        // Stored in the DirectPlay lobby registry and used by dplayx to start TotalA.exe, so under wine it must be a
+        // Windows path (Z:\\...), not /Users/...
+        "--gamepath", HostPlatform.runsExeThroughWine() ? WineCommand.toWindowsPath(gamePath.toAbsolutePath()) : gamePath.toString(),
         "--gameexe", gameExe.toString(),
         "--logfile", logFile.toString()
     ));
@@ -481,6 +483,46 @@ public class TotalAnnihilationService {
       oaLaunchServer.close();
       oaLaunchServer = null;
     }
+  }
+
+  /**
+   * Mod Test tab: starts the installed game on its own, without the lobby, talauncher or gpgnet4ta, in its install
+   * folder and with its command line options (TotalA.exe through wine on Linux/macOS, or Open Annihilation).
+   * The game's console output goes to {@code logFile}.
+   */
+  public Process startModTest(String modTechnical, Path logFile) throws IOException {
+    TotalAnnihilationPrefs prefs = preferencesService.getTotalAnnihilation(modTechnical);
+    if (prefs.getInstalledExePath() == null) {
+      throw new IOException("No installation folder is set for " + modTechnical);
+    }
+    List<String> command;
+    if (isOpenAnnihilation(modTechnical)) {
+      Path oaExe = oaInstallationService.ensureExecutable(modTechnical).join();
+      oaProfileInstaller.ensureInstalled(modTechnical, prefs.getInstalledPath());
+      command = OaCommands.offline(oaExe, prefs.getInstalledPath(), true, prefs.getOaExtraArgs());
+    } else {
+      command = getTotalACommand(prefs.getInstalledExePath().getFileName());
+      String options = prefs.getCommandLineOptions();
+      if (options != null && !options.isBlank()) {
+        command.addAll(Arrays.asList(options.trim().split("\\s+")));
+      }
+    }
+    ProcessBuilder processBuilder = new ProcessBuilder(command)
+        .directory(prefs.getInstalledPath().toFile())
+        .redirectErrorStream(true)
+        .redirectOutput(logFile.toFile());
+    logger.info("Mod test {}: {}", modTechnical, LogRedactUtil.redactCommand(command));
+    return processBuilder.start();
+  }
+
+  /** Mod Test tab: writes the mod's DirectPlay lobby registration, as before each lobby launch. Returns the exit code. */
+  public int registerDplay(String modTechnical) throws IOException, InterruptedException {
+    TotalAnnihilationPrefs prefs = preferencesService.getTotalAnnihilation(modTechnical);
+    if (prefs.getInstalledExePath() == null) {
+      throw new IOException("No installation folder is set for " + modTechnical);
+    }
+    return launch(getNativeGpgnet4taDir(), getRegisterDplayCommand(prefs.getBaseGameName(), prefs.getInstalledPath(),
+        prefs.getInstalledExePath().getFileName(), prefs.getCommandLineOptions(), 0)).waitFor();
   }
 
   public Process startGameOffline(String modTechnical, List<String> args) throws IOException {

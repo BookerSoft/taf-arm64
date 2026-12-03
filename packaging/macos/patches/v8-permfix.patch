@@ -1,0 +1,481 @@
+--- a/src/main/java/com/faforever/client/mod/FeaturedModInstallController.java
++++ b/src/main/java/com/faforever/client/mod/FeaturedModInstallController.java
+@@ -1,5 +1,6 @@
+ package com.faforever.client.mod;
+ 
++import com.faforever.client.fa.GamePermissions;
+ import com.faforever.client.fa.HostPlatform;
+ import com.faforever.client.fa.MacGameFinder;
+ import com.faforever.client.fa.oa.OaInstallationService;
+@@ -68,6 +69,7 @@
+ import java.util.Optional;
+ import java.util.concurrent.CancellationException;
+ import java.util.concurrent.CompletableFuture;
++import java.util.concurrent.atomic.AtomicBoolean;
+ import java.util.regex.Pattern;
+ import java.util.stream.Stream;
+ 
+@@ -114,10 +116,13 @@
+   public Button oaExecutableButton;
+   public Label oaStatusLabel;
+   public Label oaNoWineLabel;
++  public Label permissionsStatusLabel;
+ 
+   private FeaturedMod featuredMod;
+   private Optional<CompletableFuture<Path>> installedPathFuture;
+   private Stage stage;
++  /** The permissions run in progress, so a newer folder (or closing the dialog) can stop it. */
++  private AtomicBoolean permissionsCancel = new AtomicBoolean();
+ 
+   public Parent getRoot() {
+     return featuredModInstallControllerRoot;
+@@ -153,6 +158,15 @@
+     useExistingCheckBox.selectedProperty().addListener((obs, oldValue, selected) -> {
+       if (selected) {
+         autoFindExistingInstall();
++        fixPermissions(null);
++      } else {
++        clearPermissionsStatus();
++      }
++    });
++    // macOS/Linux: whenever "I already have X" points at a game folder, make it readable and writable for wine
++    installPathTextField.textProperty().addListener((obs, oldValue, newValue) -> {
++      if (useExistingCheckBox.isSelected()) {
++        fixPermissions(null);
+       }
+     });
+ 
+@@ -305,6 +319,7 @@
+   }
+ 
+   public void onCancelButton(ActionEvent actionEvent)  {
++    permissionsCancel.set(true);
+     getRoot().getScene().getWindow().hide();
+     installedPathFuture.ifPresent(pathCompletableFuture -> pathCompletableFuture.completeExceptionally(
+         new CancellationException("User cancelled")));
+@@ -328,6 +343,79 @@
+   }
+ 
+   public void onConfirmButton(ActionEvent actionEvent) {
++    if (useExistingCheckBox.isSelected() && HostPlatform.runsExeThroughWine()) {
++      // fix access rights first, so the checks below see the folder as wine will
++      buttonBar.setDisable(true);
++      fixPermissions(() -> {
++        buttonBar.setDisable(false);
++        confirm();
++      });
++    } else {
++      confirm();
++    }
++  }
++
++  /**
++   * macOS/Linux, "I already have X": gives the user read/write access to the Installation Folder (directories
++   * searchable, .exe/.dll executable) and on macOS removes the download quarantine, in the background, showing the
++   * outcome under the folder field. {@code then} runs on the FX thread afterwards (also when there was nothing to do).
++   */
++  private void fixPermissions(Runnable then) {
++    permissionsCancel.set(true);
++    if (!HostPlatform.runsExeThroughWine()) {
++      if (then != null) {
++        then.run();
++      }
++      return;
++    }
++    Path folder;
++    try {
++      folder = Path.of(installPathTextField.getText().trim());
++    } catch (InvalidPathException e) {
++      folder = null;
++    }
++    if (folder == null || installPathTextField.getText().isBlank() || !Files.isDirectory(folder)) {
++      clearPermissionsStatus();
++      if (then != null) {
++        then.run();
++      }
++      return;
++    }
++    AtomicBoolean cancel = new AtomicBoolean();
++    permissionsCancel = cancel;
++    showPermissionsStatus(i18n.get("installFeaturedMod.permissions.checking"));
++    Path target = folder;
++    CompletableFuture.supplyAsync(() -> {
++      try {
++        return GamePermissions.fix(target, HostPlatform.isMac(), cancel::get).summary();
++      } catch (Exception e) {
++        log.warn("[fixPermissions] {}", target, e);
++        return i18n.get("installFeaturedMod.permissions.failed", e.getMessage());
++      }
++    }).thenAccept(summary -> Platform.runLater(() -> {
++      if (!cancel.get()) {
++        showPermissionsStatus(summary);
++      }
++      if (then != null) {
++        then.run();
++      }
++    }));
++  }
++
++  private void showPermissionsStatus(String text) {
++    permissionsStatusLabel.setText(text);
++    permissionsStatusLabel.setVisible(true);
++    permissionsStatusLabel.setManaged(true);
++  }
++
++  private void clearPermissionsStatus() {
++    permissionsCancel.set(true);
++    permissionsStatusLabel.setText("");
++    permissionsStatusLabel.setVisible(false);
++    permissionsStatusLabel.setManaged(false);
++  }
++
++  private void confirm() {
+     boolean openAnnihilation = engineBox.isVisible() && oaRadioButton.isSelected();
+     Path installFolder = Path.of(installPathTextField.getText());
+     Path installExe = installFolder.resolve("TotalA.exe");
+--- a/src/main/resources/theme/featured_mod_install.fxml
++++ b/src/main/resources/theme/featured_mod_install.fxml
+@@ -135,22 +135,25 @@
+               </TextField>
+               <Button maxWidth="1.7976931348623157E308" mnemonicParsing="false" onAction="#onInstallPathButton" text="..."
+                     GridPane.rowIndex="0" GridPane.columnIndex="2"/>
++              <Label fx:id="permissionsStatusLabel" wrapText="true" maxWidth="1.7976931348623157E308"
++                     visible="false" managed="false" GridPane.rowIndex="1" GridPane.columnIndex="1"
++                     GridPane.columnSpan="2"/>
+ 
+               <Label maxHeight="1.7976931348623157E308"
+                      maxWidth="1.7976931348623157E308" prefHeight="22.0" prefWidth="225.0"
+                      text="%installFeaturedMod.commandLineLabel" wrapText="true"
+-                     GridPane.rowIndex="1" GridPane.columnIndex="0"/>
++                     GridPane.rowIndex="2" GridPane.columnIndex="0"/>
+               <TextField fx:id="commandLineTextField" maxWidth="1.7976931348623157E308"
+                          promptText="%installFeaturedMod.commandLineTextField"
+-                         GridPane.rowIndex="1" GridPane.columnIndex="1">
++                         GridPane.rowIndex="2" GridPane.columnIndex="1">
+                   <tooltip><Tooltip text="%installFeaturedMod.commandLineTextField"/></tooltip>
+               </TextField>
+ 
+               <Label maxHeight="1.7976931348623157E308"
+                    maxWidth="1.7976931348623157E308" prefHeight="44.0" prefWidth="225.0"
+                    text="%installFeaturedMod.autoUpdateComboBox" wrapText="true"
+-                   GridPane.rowIndex="2" GridPane.columnIndex="0"/>
+-              <ComboBox fx:id="autoUpdateComboBox" GridPane.rowIndex="2" GridPane.columnIndex="1">
++                   GridPane.rowIndex="3" GridPane.columnIndex="0"/>
++              <ComboBox fx:id="autoUpdateComboBox" GridPane.rowIndex="3" GridPane.columnIndex="1">
+                 <tooltip><Tooltip text="%installFeaturedMod.autoUpdateComboBox.tooltip" wrapText="true"/></tooltip>
+               </ComboBox>
+             </GridPane>
+--- a/src/main/resources/i18n/messages.properties
++++ b/src/main/resources/i18n/messages.properties
+@@ -805,6 +805,10 @@
+ installFeaturedMod.useExistingCheckBox = I already have {0}
+ # Tooltip: use an existing installation of the selected mod
+ installFeaturedMod.useExistingCheckBox.tooltip = Enable if Installation Folder contains a working copy of the game/mod already
++# Status line under the Installation Folder (macOS/Linux) while access rights are checked
++installFeaturedMod.permissions.checking = Checking file permissions in this folder…
++# {0} = the problem
++installFeaturedMod.permissions.failed = Can't change permissions: {0}
+ 
+ # Dropdown menu items for links
+ installFeaturedMod.visitModWebsite = Visit Mod website
+--- a/build.gradle
++++ b/build.gradle
+@@ -249,6 +249,7 @@
+   include '**/modtest/CncDdrawIniTest.java'
+   include '**/modtest/WineSettingsWindowTest.java'
+   include '**/modtest/WineSetupWindowTest.java'
++  include '**/fa/GamePermissionsTest.java'
+   include '**/fa/WineSettingsParsingTest.java'
+   // Test base classes / shared utilities — required by tests in the
+   // included packages above. Don't include broken siblings of these.
+--- /dev/null
++++ b/src/main/java/com/faforever/client/fa/GamePermissions.java
+@@ -0,0 +1,214 @@
++package com.faforever.client.fa;
++
++import lombok.extern.slf4j.Slf4j;
++
++import java.io.IOException;
++import java.nio.file.FileStore;
++import java.nio.file.FileVisitResult;
++import java.nio.file.Files;
++import java.nio.file.LinkOption;
++import java.nio.file.Path;
++import java.nio.file.SimpleFileVisitor;
++import java.nio.file.attribute.BasicFileAttributes;
++import java.nio.file.attribute.PosixFilePermission;
++import java.util.EnumSet;
++import java.util.Locale;
++import java.util.Set;
++import java.util.concurrent.TimeUnit;
++import java.util.function.BooleanSupplier;
++
++/**
++ * Makes an existing game folder usable through wine on macOS and Linux ("I already have X" in the install dialog).
++ * Copies from other machines, archives and Windows drives often arrive with files the user cannot write (TA writes its
++ * logs, ini files and registry overrides into its own folder), directories that cannot be listed, or, on macOS, the
++ * com.apple.quarantine attribute. This gives the owner read and write access (and search access on directories),
++ * marks .exe and .dll files executable, and removes the quarantine attribute. It never changes ownership, never follows
++ * symlinks and stays inside the folder.
++ */
++@Slf4j
++public final class GamePermissions {
++
++  public static final String QUARANTINE = "com.apple.quarantine";
++  public static final int MAX_ENTRIES = 50_000;
++
++  /** What a run did; {@code error} is the first problem met, or null. */
++  public record Result(int visited, int permissionsChanged, int quarantineRemoved, int failures, boolean posix,
++                       boolean writable, boolean truncated, boolean cancelled, String fileSystem, String error) {
++
++    /** One line for the install dialog. */
++    public String summary() {
++      if (cancelled) {
++        return "Permissions check cancelled.";
++      }
++      StringBuilder text = new StringBuilder();
++      if (!posix) {
++        text.append("Drive (").append(fileSystem).append(") doesn't use permissions; folder is ")
++            .append(writable ? "writable." : "NOT writable.");
++      } else if (permissionsChanged == 0) {
++        text.append("Permissions OK (").append(visited).append(" items checked).");
++      } else {
++        text.append("Fixed permissions on ").append(permissionsChanged).append(permissionsChanged == 1 ? " item." : " items.");
++      }
++      if (quarantineRemoved > 0) {
++        text.append(" Removed the download quarantine from ").append(quarantineRemoved)
++            .append(quarantineRemoved == 1 ? " file." : " files.");
++      }
++      if (posix && !writable) {
++        text.append(" The folder is still NOT writable.");
++      }
++      if (failures > 0) {
++        text.append(" Can't change ").append(failures).append(failures == 1 ? " item" : " items")
++            .append(error != null ? ": " + error : ".");
++      }
++      if (truncated) {
++        text.append(" Stopped after ").append(MAX_ENTRIES).append(" items.");
++      }
++      return text.toString();
++    }
++  }
++
++  private GamePermissions() {
++  }
++
++  public static Result fix(Path folder, boolean removeQuarantine, BooleanSupplier cancelled) throws IOException {
++    Path root = folder.toAbsolutePath().normalize();
++    if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS) && !Files.isDirectory(root)) {
++      throw new IOException("Not a folder: " + root);
++    }
++    FileStore store = Files.getFileStore(root);
++    boolean posix = store.supportsFileAttributeView("posix") && supportsPermissions(store);
++    // The JDK's xattr view on macOS only sees "user."-style names, not com.apple.quarantine, so macOS's own tools do it
++    Walker walker = new Walker(root, posix, cancelled);
++    Files.walkFileTree(root, walker);
++    if (removeQuarantine && !walker.cancelledRun) {
++      walker.quarantined = removeQuarantineWithTools(root);
++    }
++    boolean writable = Files.isWritable(root);
++    Result result = new Result(walker.visited, walker.changed, walker.quarantined, walker.failures, posix, writable,
++        walker.truncated, walker.cancelledRun, store.type(), walker.firstError);
++    log.info("[GamePermissions] {}: {}", root, result);
++    return result;
++  }
++
++  /** macOS mounts some drives (HFS+/exFAT with "noowners", msdos) where chmod is accepted but means nothing. */
++  private static boolean supportsPermissions(FileStore store) {
++    String type = store.type().toLowerCase(Locale.ROOT);
++    return !(type.contains("msdos") || type.contains("fat") || type.contains("ntfs") || type.contains("fuseblk"));
++  }
++
++  /** Counts the quarantined items (find -xattrname, not following symlinks), then removes the attribute (xattr -dr). */
++  private static int removeQuarantineWithTools(Path root) {
++    try {
++      Process find = new ProcessBuilder("find", root.toString(), "-xattrname", QUARANTINE)
++          .redirectError(ProcessBuilder.Redirect.DISCARD).start();
++      int count = (int) new String(find.getInputStream().readAllBytes()).lines().filter(l -> !l.isBlank()).count();
++      find.waitFor(5, TimeUnit.MINUTES);
++      if (count == 0) {
++        return 0;
++      }
++      Process xattr = new ProcessBuilder("xattr", "-dr", QUARANTINE, root.toString())
++          .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
++      if (!xattr.waitFor(5, TimeUnit.MINUTES)) {
++        xattr.destroy();
++      }
++      return count;
++    } catch (IOException e) {
++      log.warn("[GamePermissions] removing the quarantine failed: {}", e.getMessage());
++      return 0;
++    } catch (InterruptedException e) {
++      Thread.currentThread().interrupt();
++      return 0;
++    }
++  }
++
++  static boolean wantsExecute(Path file) {
++    String name = file.getFileName().toString().toLowerCase(Locale.ROOT);
++    return name.endsWith(".exe") || name.endsWith(".dll");
++  }
++
++  private static final class Walker extends SimpleFileVisitor<Path> {
++    private final Path root;
++    private final boolean posix;
++    private final BooleanSupplier cancelled;
++    int visited;
++    int changed;
++    int quarantined;
++    int failures;
++    boolean truncated;
++    boolean cancelledRun;
++    String firstError;
++
++    Walker(Path root, boolean posix, BooleanSupplier cancelled) {
++      this.root = root;
++      this.posix = posix;
++      this.cancelled = cancelled;
++    }
++
++    @Override
++    public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
++      if (!dir.startsWith(root)) {
++        return FileVisitResult.SKIP_SUBTREE;
++      }
++      // Before the walk lists it: a directory without u+rx cannot be read
++      return handle(dir, attrs, EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE,
++          PosixFilePermission.OWNER_EXECUTE));
++    }
++
++    @Override
++    public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
++      if (attrs.isSymbolicLink() || !attrs.isRegularFile()) {
++        return next();
++      }
++      Set<PosixFilePermission> wanted = EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE);
++      if (wantsExecute(file)) {
++        wanted.add(PosixFilePermission.OWNER_EXECUTE);
++      }
++      return handle(file, attrs, wanted);
++    }
++
++    @Override
++    public FileVisitResult visitFileFailed(Path file, IOException e) {
++      fail(file, e);
++      return next();
++    }
++
++    private FileVisitResult handle(Path path, BasicFileAttributes attrs, Set<PosixFilePermission> wanted) {
++      visited++;
++      if (posix) {
++        try {
++          Set<PosixFilePermission> current = Files.getPosixFilePermissions(path, LinkOption.NOFOLLOW_LINKS);
++          if (!current.containsAll(wanted)) {
++            Set<PosixFilePermission> updated = EnumSet.noneOf(PosixFilePermission.class);
++            updated.addAll(current);
++            updated.addAll(wanted);
++            Files.setPosixFilePermissions(path, updated);
++            changed++;
++          }
++        } catch (IOException | SecurityException e) {
++          fail(path, e);
++        }
++      }
++      return next();
++    }
++
++    private void fail(Path path, Exception e) {
++      failures++;
++      if (firstError == null) {
++        firstError = root.relativize(path) + " (" + e.getClass().getSimpleName() + ": " + e.getMessage() + ")";
++      }
++    }
++
++    private FileVisitResult next() {
++      if (cancelled.getAsBoolean()) {
++        cancelledRun = true;
++        return FileVisitResult.TERMINATE;
++      }
++      if (visited >= MAX_ENTRIES) {
++        truncated = true;
++        return FileVisitResult.TERMINATE;
++      }
++      return FileVisitResult.CONTINUE;
++    }
++  }
++
++}
+--- /dev/null
++++ b/src/test/java/com/faforever/client/fa/GamePermissionsTest.java
+@@ -0,0 +1,71 @@
++package com.faforever.client.fa;
++
++import org.junit.jupiter.api.Test;
++import org.junit.jupiter.api.io.TempDir;
++
++import java.nio.file.Files;
++import java.nio.file.Path;
++import java.nio.file.attribute.PosixFilePermission;
++import java.nio.file.attribute.PosixFilePermissions;
++
++import static org.junit.jupiter.api.Assertions.assertEquals;
++import static org.junit.jupiter.api.Assertions.assertFalse;
++import static org.junit.jupiter.api.Assertions.assertTrue;
++import static org.junit.jupiter.api.Assumptions.assumeTrue;
++
++class GamePermissionsTest {
++
++  @Test
++  void fixesReadOnlyFilesLockedFoldersAndQuarantine(@TempDir Path dir) throws Exception {
++    assumeTrue(Files.getFileStore(dir).supportsFileAttributeView("posix"));
++    Path game = Files.createDirectories(dir.resolve("TA"));
++    Path exe = Files.writeString(game.resolve("TotalA.exe"), "MZ");
++    Path ini = Files.writeString(game.resolve("ProTA.ini"), "x");
++    Path maps = Files.createDirectories(game.resolve("maps"));
++    Path map = Files.writeString(maps.resolve("map.ufo"), "y");
++    Path outside = Files.writeString(dir.resolve("outside.txt"), "z");
++    Files.createSymbolicLink(game.resolve("link"), outside);
++    boolean mac = System.getProperty("os.name").toLowerCase().contains("mac");
++    if (mac) {
++      new ProcessBuilder("xattr", "-w", GamePermissions.QUARANTINE, "0081;00000000;Test;", ini.toString()).start().waitFor();
++    }
++    // (set while the file is still writable)
++    Files.setPosixFilePermissions(exe, PosixFilePermissions.fromString("r--r--r--"));
++    Files.setPosixFilePermissions(ini, PosixFilePermissions.fromString("r--------"));
++    Files.setPosixFilePermissions(map, PosixFilePermissions.fromString("r--------"));
++    Files.setPosixFilePermissions(outside, PosixFilePermissions.fromString("r--------"));
++    Files.setPosixFilePermissions(maps, PosixFilePermissions.fromString("r--------"));
++    GamePermissions.Result result = GamePermissions.fix(game, mac, () -> false);
++
++    assertTrue(Files.getPosixFilePermissions(exe).contains(PosixFilePermission.OWNER_WRITE));
++    assertTrue(Files.getPosixFilePermissions(exe).contains(PosixFilePermission.OWNER_EXECUTE));
++    assertTrue(Files.getPosixFilePermissions(ini).contains(PosixFilePermission.OWNER_WRITE));
++    assertFalse(Files.getPosixFilePermissions(ini).contains(PosixFilePermission.OWNER_EXECUTE));
++    assertTrue(Files.getPosixFilePermissions(maps).contains(PosixFilePermission.OWNER_EXECUTE));
++    assertTrue(Files.getPosixFilePermissions(map).contains(PosixFilePermission.OWNER_WRITE), "file in a locked folder");
++    // the symlink target outside the folder is left alone
++    assertFalse(Files.getPosixFilePermissions(outside).contains(PosixFilePermission.OWNER_WRITE));
++    assertEquals(4, result.permissionsChanged());
++    assertEquals(0, result.failures());
++    assertTrue(result.writable());
++    if (mac) {
++      Process check = new ProcessBuilder("xattr", ini.toString()).start();
++      String names = new String(check.getInputStream().readAllBytes());
++      check.waitFor();
++      assertFalse(names.contains(GamePermissions.QUARANTINE), names);
++      assertEquals(1, result.quarantineRemoved());
++    }
++    assertTrue(result.summary().startsWith("Fixed permissions on 4 items."), result.summary());
++
++    GamePermissions.Result again = GamePermissions.fix(game, mac, () -> false);
++    assertEquals(0, again.permissionsChanged());
++    assertTrue(again.summary().startsWith("Permissions OK"), again.summary());
++  }
++
++  @Test
++  void stopsWhenCancelled(@TempDir Path dir) throws Exception {
++    Files.writeString(dir.resolve("a.txt"), "a");
++    GamePermissions.Result result = GamePermissions.fix(dir, false, () -> true);
++    assertTrue(result.cancelled());
++  }
++}

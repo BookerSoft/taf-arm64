@@ -463,6 +463,19 @@ public class PreferencesService implements InitializingBean {
     return Optional.empty();
   }
 
+  /**
+   * Whether the game executable can be started. A Windows .exe run through wine (macOS, Linux) needs no
+   * executable bit: one copied onto a Mac usually has none.
+   */
+  public static boolean isRunnableExe(Path executablePath) {
+    if (executablePath == null || !Files.isRegularFile(executablePath)) {
+      return false;
+    }
+    return Files.isExecutable(executablePath)
+        || (com.faforever.client.fa.HostPlatform.runsExeThroughWine()
+            && executablePath.getFileName().toString().toLowerCase(java.util.Locale.ROOT).endsWith(".exe"));
+  }
+
   public boolean isGameExeValid(Path executablePath) {
     return isGameExeValidWithError(executablePath) == null;
   }
@@ -486,7 +499,7 @@ public class PreferencesService implements InitializingBean {
     else if (!Files.isRegularFile(executablePath)) {
       return "gamePath.select.notRegularFile";
     }
-    else if (!Files.isExecutable(executablePath)) {
+    else if (!isRunnableExe(executablePath)) {
       return "gamePath.select.notExecutableFile";
     }
     else if (!Files.isWritable(executablePath.getParent())) {

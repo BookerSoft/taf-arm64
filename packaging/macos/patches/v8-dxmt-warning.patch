@@ -1,0 +1,48 @@
+--- a/src/main/java/com/faforever/client/modtest/CncDdrawSettingsWindow.java
++++ b/src/main/java/com/faforever/client/modtest/CncDdrawSettingsWindow.java
+@@ -58,6 +58,8 @@
+   private static final List<String> PRESENTATIONS = List.of("Fullscreen", "Fullscreen Upscaled", "Borderless", "Windowed");
+   private static final List<String> RENDERERS = List.of("Automatic", "Direct3D 9", "OpenGL", "GDI");
+   static final String DIRECT3D_11 = "Direct3D 11";
++  /** Shown instead when the wine in use can't run DXMT (Direct3D 11 then has nothing to present on). */
++  static final String DIRECT3D_11_NEEDS_DXMT = "Direct3D 11 (needs a DXMT-ready wine)";
+   private static final List<String> D3D9_FILTERS = List.of("Nearest neighbor", "Bilinear", "Bicubic (Catmull-Rom)", "Lanczos");
+   private static final List<String> BUILTIN_SHADERS = List.of("Nearest neighbor", "Bilinear", "Bicubic", "Lanczos", "xBR-lv2");
+   private static final List<String> GAME_SPEEDS = List.of("No limit", "Sync with monitor refresh rate",
+@@ -331,10 +333,10 @@
+     int index;
+     boolean d3d11 = CncDdraw.supportsDirect3d11(folder.resolve("ddraw.dll")) || current.equals("direct3d11");
+     if (d3d11) {
+-      renderers.add(DIRECT3D_11);
++      renderers.add(dxmtReady() ? DIRECT3D_11 : DIRECT3D_11_NEEDS_DXMT);
+     }
+     if (current.equals("direct3d11")) {
+-      index = renderers.indexOf(DIRECT3D_11);
++      index = renderers.size() - 1;
+     } else if (current.equals("direct3d9on12")) {
+       renderers.add("Direct3D 12 (9On12)");
+       index = renderers.size() - 1;
+@@ -639,12 +641,22 @@
+     }
+     return switch (label) {
+       case "Direct3D 9" -> "direct3d9";
+-      case DIRECT3D_11 -> "direct3d11";
++      case DIRECT3D_11, DIRECT3D_11_NEEDS_DXMT -> "direct3d11";
+       case "OpenGL" -> "opengl";
+       case "GDI" -> "gdi";
+       case "OpenGL Core" -> "openglcore";
+       case "Direct3D 12 (9On12)" -> "direct3d9on12";
+       default -> "auto";
+     };
++  }
++
++  /** Whether the wine the client runs can present Direct3D 11 on Metal (see Wine settings' DXMT status). */
++  private static boolean dxmtReady() {
++    if (!HostPlatform.isMac()) {
++      return true;
++    }
++    List<String> wine = com.faforever.client.fa.WineCommand.wine();
++    return com.faforever.client.fa.DxmtSupport.detect(Path.of(wine.get(wine.size() - 1)))
++        == com.faforever.client.fa.DxmtSupport.Status.READY;
+   }
+ }

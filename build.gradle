@@ -246,6 +246,12 @@ compileTestJava {
   include '**/mod/FeaturedModArchiveExtractorTest.java'
   // Which helper flavour / wine prefix each host uses (Linux ELF, macOS .exe via wine, Windows .exe).
   include '**/fa/HostPlatformTest.java'
+  include '**/modtest/CncDdrawIniTest.java'
+  include '**/modtest/WineSettingsWindowTest.java'
+  include '**/modtest/WineSetupWindowTest.java'
+  include '**/fa/GamePermissionsTest.java'
+  include '**/fa/DxmtSupportTest.java'
+  include '**/fa/WineSettingsParsingTest.java'
   // Test base classes / shared utilities — required by tests in the
   // included packages above. Don't include broken siblings of these.
   include '**/test/AbstractPlainJavaFxTest.java'

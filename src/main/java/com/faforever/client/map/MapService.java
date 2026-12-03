@@ -405,7 +405,7 @@ public class MapService implements InitializingBean, DisposableBean {
         updateTitle(i18n.get("mapVault.loadingMaps"));
 
         Path exePath = preferencesService.getTotalAnnihilation(installation.modTechnicalName).getInstalledExePath();
-        if (exePath == null || !Files.isExecutable(exePath)) {
+        if (!PreferencesService.isRunnableExe(exePath)) {
           synchronized(installation) {
             installation.enumerationsRequested = 0;
           }

@@ -1,0 +1,947 @@
+--- a/src/main/java/com/faforever/client/fa/WineCommand.java
++++ b/src/main/java/com/faforever/client/fa/WineCommand.java
+@@ -38,7 +38,28 @@
+   private WineCommand() {
+   }
+ 
++  /**
++   * The wine command with the player's launch settings ({@link WineLaunchSettings}: sync mode, Metal HUD, ...) put in
++   * front as {@code /usr/bin/env NAME=value}, so every launch through here gets them.
++   */
+   public static List<String> get() {
++    List<String> wine = wine();
++    if (!HostPlatform.runsExeThroughWine()) {
++      return wine;
++    }
++    java.util.Map<String, String> env = WineLaunchSettings.load().environment(HostPlatform.isMac());
++    if (env.isEmpty()) {
++      return wine;
++    }
++    List<String> command = new java.util.ArrayList<>();
++    command.add("/usr/bin/env");
++    env.forEach((name, value) -> command.add(name + "=" + value));
++    command.addAll(wine);
++    return command;
++  }
++
++  /** The wine command itself (the wine binary, or the configured command), without launch settings. */
++  public static List<String> wine() {
+     String configured = System.getProperty(PROPERTY, System.getenv(ENV));
+     if (configured != null && !configured.isBlank()) {
+       return parse(configured);
+--- a/src/main/java/com/faforever/client/modtest/ModTestController.java
++++ b/src/main/java/com/faforever/client/modtest/ModTestController.java
+@@ -72,6 +72,7 @@
+   public VBox rowsBox;
+   public Label statusLabel;
+   public Button recheckButton;
++  public Button wineSettingsButton;
+ 
+   /** The last Mod Test log per mod, for "Open log". */
+   private final Map<String, Path> lastLogs = new ConcurrentHashMap<>();
+@@ -94,6 +95,17 @@
+       checkedOnce = true;
+       recheck();
+     }
++  }
++
++  /** Called by FXMLLoader: the wine settings only exist where games run through wine. */
++  public void initialize() {
++    boolean wine = HostPlatform.runsExeThroughWine();
++    wineSettingsButton.setVisible(wine);
++    wineSettingsButton.setManaged(wine);
++  }
++
++  public void onWineSettings(ActionEvent event) {
++    new WineSettingsWindow(modTestRoot.getScene().getWindow(), winePrefix(), message -> statusLabel.setText(message)).show();
+   }
+ 
+   public void onRecheck(ActionEvent event) {
+@@ -175,7 +187,7 @@
+   }
+ 
+   private Check checkWine() {
+-    List<String> wine = WineCommand.get();
++    List<String> wine = WineCommand.wine();
+     String first = wine.isEmpty() ? "wine" : wine.get(0);
+     Path resolved = null;
+     if (first.contains("/")) {
+--- a/build.gradle
++++ b/build.gradle
+@@ -247,6 +247,8 @@
+   // Which helper flavour / wine prefix each host uses (Linux ELF, macOS .exe via wine, Windows .exe).
+   include '**/fa/HostPlatformTest.java'
+   include '**/modtest/CncDdrawIniTest.java'
++  include '**/modtest/WineSettingsWindowTest.java'
++  include '**/fa/WineSettingsParsingTest.java'
+   // Test base classes / shared utilities — required by tests in the
+   // included packages above. Don't include broken siblings of these.
+   include '**/test/AbstractPlainJavaFxTest.java'
+--- a/src/main/resources/theme/mod_test.fxml
++++ b/src/main/resources/theme/mod_test.fxml
+@@ -12,6 +12,7 @@
+     <padding><Insets bottom="10.0" left="15.0" right="15.0" top="10.0"/></padding>
+     <HBox alignment="CENTER_LEFT" spacing="10">
+         <Button fx:id="recheckButton" mnemonicParsing="false" onAction="#onRecheck" text="Re-check"/>
++        <Button fx:id="wineSettingsButton" mnemonicParsing="false" onAction="#onWineSettings" text="Wine settings"/>
+         <Label fx:id="statusLabel" wrapText="true"
+                text="Checks each game mod's install, wine and DirectPlay setup, and starts it on its own (no lobby)."/>
+     </HBox>
+--- /dev/null
++++ b/src/main/java/com/faforever/client/fa/WineRegistryFile.java
+@@ -0,0 +1,150 @@
++package com.faforever.client.fa;
++
++import java.io.IOException;
++import java.nio.charset.StandardCharsets;
++import java.nio.file.Files;
++import java.nio.file.Path;
++import java.util.HashMap;
++import java.util.Locale;
++import java.util.Map;
++
++/**
++ * Read-only view of a wine prefix's registry file (user.reg or system.reg). Keys are looked up as in regedit, e.g.
++ * {@code Software\Wine\Mac Driver}, case-insensitively. String values come back unescaped, dword values as decimal
++ * strings; other types (hex:, multi-line) are skipped. Changes go through {@code wine reg add}, never this class.
++ */
++public final class WineRegistryFile {
++
++  private final Map<String, Map<String, String>> keys = new HashMap<>();
++
++  private WineRegistryFile() {
++  }
++
++  public static WineRegistryFile read(Path file) {
++    try {
++      return parse(Files.readString(file, StandardCharsets.ISO_8859_1));
++    } catch (IOException | RuntimeException e) {
++      return new WineRegistryFile();
++    }
++  }
++
++  public static WineRegistryFile parse(String text) {
++    WineRegistryFile registry = new WineRegistryFile();
++    Map<String, String> current = null;
++    for (String rawLine : text.split("\r?\n")) {
++      String line = rawLine.strip();
++      if (line.startsWith("[")) {
++        int end = closingBracket(line);
++        if (end < 0) {
++          current = null;
++          continue;
++        }
++        String key = unescape(line.substring(1, end)).toLowerCase(Locale.ROOT);
++        current = registry.keys.computeIfAbsent(key, k -> new HashMap<>());
++        continue;
++      }
++      if (current == null || line.isEmpty() || line.startsWith(";") || line.startsWith("#")) {
++        continue;
++      }
++      String name;
++      int eq;
++      if (line.startsWith("@=")) {
++        name = "";
++        eq = 1;
++      } else if (line.startsWith("\"")) {
++        int close = closingQuote(line, 1);
++        if (close < 0 || close + 1 >= line.length() || line.charAt(close + 1) != '=') {
++          continue;
++        }
++        name = unescape(line.substring(1, close));
++        eq = close + 1;
++      } else {
++        continue;
++      }
++      String value = parseValue(line.substring(eq + 1));
++      if (value != null) {
++        current.put(name.toLowerCase(Locale.ROOT), value);
++      }
++    }
++    return registry;
++  }
++
++  /** The value, or null when the key or value is not set (or not a string/dword). */
++  public String get(String key, String name) {
++    Map<String, String> values = keys.get(key.toLowerCase(Locale.ROOT));
++    return values == null ? null : values.get(name.toLowerCase(Locale.ROOT));
++  }
++
++  public boolean hasKey(String key) {
++    return keys.containsKey(key.toLowerCase(Locale.ROOT));
++  }
++
++  private static String parseValue(String data) {
++    String typePrefix = "";
++    String rest = data;
++    if (rest.startsWith("str(")) {
++      int colon = rest.indexOf(':');
++      if (colon < 0) {
++        return null;
++      }
++      typePrefix = "str";
++      rest = rest.substring(colon + 1);
++    }
++    if (rest.startsWith("\"")) {
++      int close = closingQuote(rest, 1);
++      return close < 0 ? null : unescape(rest.substring(1, close));
++    }
++    if (typePrefix.isEmpty() && rest.startsWith("dword:")) {
++      try {
++        return String.valueOf(Long.parseLong(rest.substring(6).trim(), 16));
++      } catch (NumberFormatException e) {
++        return null;
++      }
++    }
++    return null;
++  }
++
++  private static int closingBracket(String line) {
++    for (int i = 1; i < line.length(); i++) {
++      char c = line.charAt(i);
++      if (c == '\\') {
++        i++;
++      } else if (c == ']') {
++        return i;
++      }
++    }
++    return -1;
++  }
++
++  private static int closingQuote(String s, int from) {
++    for (int i = from; i < s.length(); i++) {
++      char c = s.charAt(i);
++      if (c == '\\') {
++        i++;
++      } else if (c == '"') {
++        return i;
++      }
++    }
++    return -1;
++  }
++
++  private static String unescape(String s) {
++    StringBuilder out = new StringBuilder(s.length());
++    for (int i = 0; i < s.length(); i++) {
++      char c = s.charAt(i);
++      if (c == '\\' && i + 1 < s.length()) {
++        char next = s.charAt(++i);
++        switch (next) {
++          case 'n' -> out.append('\n');
++          case 'r' -> out.append('\r');
++          case 't' -> out.append('\t');
++          case '0' -> out.append('\0');
++          default -> out.append(next);
++        }
++      } else {
++        out.append(c);
++      }
++    }
++    return out.toString();
++  }
++}
+--- /dev/null
++++ b/src/main/java/com/faforever/client/fa/WineLaunchSettings.java
+@@ -0,0 +1,85 @@
++package com.faforever.client.fa;
++
++import java.io.IOException;
++import java.io.Reader;
++import java.io.Writer;
++import java.nio.charset.StandardCharsets;
++import java.nio.file.Files;
++import java.nio.file.Path;
++import java.util.LinkedHashMap;
++import java.util.Locale;
++import java.util.Map;
++import java.util.Properties;
++
++/**
++ * Wine options that take effect as environment variables on every wine launch the client makes (the game, gpgnet4ta,
++ * talauncher, maptool, faf-uid, the replayer), as Rum/Whisky apply their bottle settings. Kept in
++ * ~/.taforever/wine-launch.properties; {@link WineCommand#get()} prepends them with {@code /usr/bin/env}.
++ */
++public record WineLaunchSettings(Sync sync, boolean metalHud, boolean advertiseAvx) {
++
++  public enum Sync { NONE, ESYNC, MSYNC }
++
++  public static final WineLaunchSettings DEFAULTS = new WineLaunchSettings(Sync.NONE, false, false);
++
++  static Path file() {
++    return Path.of(System.getProperty("user.home"), ".taforever", "wine-launch.properties");
++  }
++
++  public static WineLaunchSettings load() {
++    return load(file());
++  }
++
++  static WineLaunchSettings load(Path file) {
++    if (!Files.isRegularFile(file)) {
++      return DEFAULTS;
++    }
++    Properties properties = new Properties();
++    try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
++      properties.load(reader);
++    } catch (IOException | IllegalArgumentException e) {
++      return DEFAULTS;
++    }
++    Sync sync;
++    try {
++      sync = Sync.valueOf(properties.getProperty("sync", "NONE").trim().toUpperCase(Locale.ROOT));
++    } catch (IllegalArgumentException e) {
++      sync = Sync.NONE;
++    }
++    return new WineLaunchSettings(sync,
++        Boolean.parseBoolean(properties.getProperty("metalHud", "false").trim()),
++        Boolean.parseBoolean(properties.getProperty("advertiseAvx", "false").trim()));
++  }
++
++  public void save() throws IOException {
++    save(file());
++  }
++
++  void save(Path file) throws IOException {
++    Properties properties = new Properties();
++    properties.setProperty("sync", sync.name().toLowerCase(Locale.ROOT));
++    properties.setProperty("metalHud", String.valueOf(metalHud));
++    properties.setProperty("advertiseAvx", String.valueOf(advertiseAvx));
++    Files.createDirectories(file.getParent());
++    try (Writer writer = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
++      properties.store(writer, "Wine launch settings (TA Forever client, Mod Test > Wine settings)");
++    }
++  }
++
++  /** The environment variables these settings stand for, in a stable order. Metal and AVX only apply on macOS. */
++  public Map<String, String> environment(boolean mac) {
++    Map<String, String> env = new LinkedHashMap<>();
++    switch (sync) {
++      case ESYNC -> env.put("WINEESYNC", "1");
++      case MSYNC -> env.put("WINEMSYNC", "1");
++      default -> { }
++    }
++    if (mac && metalHud) {
++      env.put("MTL_HUD_ENABLED", "1");
++    }
++    if (mac && advertiseAvx) {
++      env.put("ROSETTA_ADVERTISE_AVX", "1");
++    }
++    return env;
++  }
++}
+--- /dev/null
++++ b/src/main/java/com/faforever/client/modtest/WineSettingsWindow.java
+@@ -0,0 +1,472 @@
++package com.faforever.client.modtest;
++
++import com.faforever.client.fa.HostPlatform;
++import com.faforever.client.fa.WineCommand;
++import com.faforever.client.fa.WineLaunchSettings;
++import com.faforever.client.fa.WineRegistryFile;
++import javafx.application.Platform;
++import javafx.geometry.Insets;
++import javafx.geometry.Pos;
++import javafx.scene.Node;
++import javafx.scene.Scene;
++import javafx.scene.control.Alert;
++import javafx.scene.control.Button;
++import javafx.scene.control.ButtonType;
++import javafx.scene.control.CheckBox;
++import javafx.scene.control.ComboBox;
++import javafx.scene.control.Label;
++import javafx.scene.control.ScrollPane;
++import javafx.scene.control.Tooltip;
++import javafx.scene.layout.GridPane;
++import javafx.scene.layout.HBox;
++import javafx.scene.layout.Priority;
++import javafx.scene.layout.Region;
++import javafx.scene.layout.VBox;
++import javafx.stage.Stage;
++import javafx.stage.Window;
++import lombok.extern.slf4j.Slf4j;
++
++import java.io.IOException;
++import java.nio.file.Files;
++import java.nio.file.Path;
++import java.nio.file.StandardCopyOption;
++import java.util.ArrayList;
++import java.util.LinkedHashSet;
++import java.util.List;
++import java.util.Locale;
++import java.util.Set;
++import java.util.function.Consumer;
++
++/**
++ * Wine settings for the client's prefix, after Rum's bottle configuration (github.com/lunguini/rum: ConfigView and
++ * GraphicsSettingsView). Prefix options are registry values written with {@code wine reg add} / {@code winecfg -v};
++ * launch options are environment variables the client sets on every wine launch ({@link WineLaunchSettings}).
++ * Only options that apply to Total Annihilation (a 32-bit DirectDraw game) are offered.
++ */
++@Slf4j
++final class WineSettingsWindow {
++
++  record Choice(String value, String label) {
++    @Override
++    public String toString() {
++      return label;
++    }
++  }
++
++  static final String MAC_DRIVER = "Software\\Wine\\Mac Driver";
++  static final String DIRECT3D = "Software\\Wine\\Direct3D";
++  static final String EXPLORER = "Software\\Wine\\Explorer";
++  static final String EXPLORER_DESKTOPS = "Software\\Wine\\Explorer\\Desktops";
++  static final String DESKTOP = "Control Panel\\Desktop";
++
++  static final List<Choice> WINDOWS_VERSIONS = List.of(new Choice("winxp", "Windows XP"),
++      new Choice("win7", "Windows 7"), new Choice("win8", "Windows 8"), new Choice("win81", "Windows 8.1"),
++      new Choice("win10", "Windows 10"), new Choice("win11", "Windows 11"));
++  static final List<Choice> RENDERERS = List.of(new Choice("", "Default (OpenGL)"), new Choice("gl", "OpenGL"),
++      new Choice("vulkan", "Vulkan"), new Choice("gdi", "GDI (no 3D)"));
++  static final List<Integer> DPIS = List.of(96, 120, 144, 192);
++  static final List<String> DESKTOP_SIZES = List.of("800x600", "1024x768", "1280x720", "1280x800", "1440x900",
++      "1600x900", "1920x1080", "2560x1440");
++
++  private final Path prefix;
++  private final Consumer<String> status;
++  private final Stage stage = new Stage();
++  private final VBox content = new VBox(10);
++  private final Set<String> dirty = new LinkedHashSet<>();
++  private boolean loading;
++
++  private ComboBox<Choice> windowsVersion;
++  private CheckBox retina;
++  private ComboBox<Choice> dpi;
++  private CheckBox virtualDesktop;
++  private ComboBox<String> desktopSize;
++  private ComboBox<Choice> renderer;
++  private CheckBox captureDisplays;
++  private CheckBox verticalSync;
++  private ComboBox<Choice> sync;
++  private CheckBox metalHud;
++  private CheckBox avx;
++
++  // what was read, to write only real changes
++  String loadedVersion;
++  boolean loadedVirtualDesktop;
++  String loadedDesktopSize;
++
++  WineSettingsWindow(Window owner, Path prefix, Consumer<String> status) {
++    this.prefix = prefix;
++    this.status = status;
++    stage.initOwner(owner);
++    stage.setTitle("Wine settings: " + prefix);
++    content.setPadding(new Insets(12));
++    stage.setScene(new Scene(content, 620, 620));
++  }
++
++  void show() {
++    rebuild();
++    stage.show();
++    stage.toFront();
++  }
++
++  // ------------------------------------------------------------------ reading the prefix
++
++  /** The prefix's Windows version (winecfg's name for it), from HKCU\Software\Wine or HKLM's ProductName. */
++  static String windowsVersion(WineRegistryFile user, WineRegistryFile system) {
++    String version = user.get("Software\\Wine", "Version");
++    if (version != null && !version.isBlank()) {
++      return version.toLowerCase(Locale.ROOT);
++    }
++    String product = system.get("Software\\Microsoft\\Windows NT\\CurrentVersion", "ProductName");
++    String build = system.get("Software\\Microsoft\\Windows NT\\CurrentVersion", "CurrentBuildNumber");
++    if (product == null) {
++      return "win10";
++    }
++    String p = product.toLowerCase(Locale.ROOT);
++    if (p.contains("xp")) {
++      return "winxp";
++    }
++    if (p.contains("windows 7")) {
++      return "win7";
++    }
++    if (p.contains("8.1")) {
++      return "win81";
++    }
++    if (p.contains("windows 8")) {
++      return "win8";
++    }
++    if (p.contains("windows 10") && build != null && build.matches("\\d+") && Integer.parseInt(build) >= 22000) {
++      return "win11";
++    }
++    return p.contains("windows 11") ? "win11" : "win10";
++  }
++
++  /** DPI as wine reads it: HKCU\Control Panel\Desktop, then the older HKCU\Software\Wine\Fonts; 96 by default. */
++  static int dpi(WineRegistryFile user) {
++    for (String key : List.of(DESKTOP, "Software\\Wine\\Fonts")) {
++      String value = user.get(key, "LogPixels");
++      if (value != null && value.matches("\\d+")) {
++        return Integer.parseInt(value);
++      }
++    }
++    return 96;
++  }
++
++  static boolean yes(String value, boolean def) {
++    if (value == null || value.isBlank()) {
++      return def;
++    }
++    char c = Character.toLowerCase(value.trim().charAt(0));
++    return c == 'y' || c == 't' || c == '1';
++  }
++
++  private void rebuild() {
++    content.getChildren().clear();
++    WineRegistryFile user = WineRegistryFile.read(prefix.resolve("user.reg"));
++    WineRegistryFile system = WineRegistryFile.read(prefix.resolve("system.reg"));
++    WineLaunchSettings launch = WineLaunchSettings.load();
++    dirty.clear();
++    loading = true;
++    boolean mac = HostPlatform.isMac();
++
++    // --- Wine (Rum: "Wine" section)
++    GridPane wine = grid();
++    loadedVersion = windowsVersion(user, system);
++    windowsVersion = choiceCombo("version", WINDOWS_VERSIONS, loadedVersion);
++    row(wine, "Windows version", windowsVersion, "TA itself runs on any of these; the prefix was set up as "
++        + "Windows XP. Some tools (and the Visual C++ installers) need Windows 7 or later.");
++    if (mac) {
++      retina = check("retina", yes(user.get(MAC_DRIVER, "RetinaMode"), false));
++      row(wine, "Retina mode", retina, "Render at the display's full resolution. Usually leave off for TA: "
++          + "the game window gets very small.");
++    }
++    int currentDpi = dpi(user);
++    List<Choice> dpis = new ArrayList<>();
++    DPIS.forEach(d -> dpis.add(new Choice(String.valueOf(d), d + " DPI (" + (d * 100 / 96) + "%)")));
++    if (!DPIS.contains(currentDpi)) {
++      dpis.add(new Choice(String.valueOf(currentDpi), currentDpi + " DPI"));
++    }
++    dpi = choiceCombo("dpi", dpis, String.valueOf(currentDpi));
++    row(wine, "Screen resolution (DPI)", dpi, "Scales Windows dialogs and fonts.");
++    sync = choiceCombo("sync", List.of(new Choice("NONE", "None"), new Choice("ESYNC", "ESync"),
++        new Choice("MSYNC", "MSync")), launch.sync().name());
++    row(wine, "Enhanced sync", sync, "Faster thread synchronisation (WINEESYNC / WINEMSYNC). Applies from the next "
++        + "launch; turn it off again if the game hangs or stutters.");
++    if (mac) {
++      avx = check("avx", launch.advertiseAvx());
++      row(wine, "Advertise AVX to Rosetta", avx, "ROSETTA_ADVERTISE_AVX. Not needed for TA.");
++    }
++
++    // --- Graphics (Rum: "Graphics" section)
++    GridPane graphics = grid();
++    String currentRenderer = user.get(DIRECT3D, "renderer");
++    renderer = choiceCombo("renderer", RENDERERS, currentRenderer == null ? "" : currentRenderer.toLowerCase(Locale.ROOT));
++    row(graphics, "Wine Direct3D renderer", renderer, "Used by wine's own DirectDraw/Direct3D. With cnc-ddraw, the "
++        + "game draws through cnc-ddraw's renderer instead (see cnc-ddraw config).");
++    String desktopName = user.get(EXPLORER, "Desktop");
++    loadedVirtualDesktop = desktopName != null && !desktopName.isBlank();
++    String size = loadedVirtualDesktop ? user.get(EXPLORER_DESKTOPS, desktopName) : null;
++    loadedDesktopSize = size == null ? "1024x768" : size;
++    virtualDesktop = check("desktop", loadedVirtualDesktop);
++    desktopSize = new ComboBox<>();
++    desktopSize.getItems().addAll(DESKTOP_SIZES);
++    if (!desktopSize.getItems().contains(loadedDesktopSize)) {
++      desktopSize.getItems().add(loadedDesktopSize);
++    }
++    desktopSize.setValue(loadedDesktopSize);
++    desktopSize.valueProperty().addListener((o, a, b) -> touch("desktop"));
++    desktopSize.disableProperty().bind(virtualDesktop.selectedProperty().not());
++    row(graphics, "Emulate a virtual desktop", new HBox(10, virtualDesktop, desktopSize),
++        "Run every wine window inside one desktop window of this size.");
++    if (mac) {
++      captureDisplays = check("capture", yes(user.get(MAC_DRIVER, "CaptureDisplaysForFullscreen"), false));
++      row(graphics, "Capture displays for full screen", captureDisplays,
++          "Let full-screen games change the Mac's display mode (Mac Driver CaptureDisplaysForFullscreen).");
++      verticalSync = check("vsync", yes(user.get(MAC_DRIVER, "AllowVerticalSync"), true));
++      row(graphics, "Allow vertical sync", verticalSync, "Mac Driver AllowVerticalSync.");
++    }
++    Label notOffered = new Label("Not offered here: DXVK, DXMT, D3DMetal and DXR translate Direct3D 9-12; "
++        + "TA draws with DirectDraw (through cnc-ddraw), and the bundled wine has none of them.");
++    notOffered.setWrapText(true);
++    notOffered.setStyle("-fx-opacity: 0.7;");
++
++    // --- Metal (Rum: "Metal" section)
++    VBox sections = new VBox(12, header("Wine"), wine, header("Graphics"), graphics, notOffered);
++    if (mac) {
++      GridPane metal = grid();
++      metalHud = check("metalHud", launch.metalHud());
++      row(metal, "Metal HUD", metalHud, "Show Apple's Metal performance overlay in games (MTL_HUD_ENABLED). "
++          + "Applies from the next launch.");
++      sections.getChildren().addAll(header("Metal"), metal);
++    }
++    ScrollPane scroll = new ScrollPane(sections);
++    scroll.setFitToWidth(true);
++    VBox.setVgrow(scroll, Priority.ALWAYS);
++
++    Button winecfg = new Button("Open winecfg");
++    winecfg.setOnAction(e -> runWine(List.of("winecfg"), "winecfg"));
++    Button kill = new Button("Stop all wine programs");
++    kill.setOnAction(e -> stopWine());
++    Button save = new Button("Save");
++    save.setDefaultButton(true);
++    save.setOnAction(e -> save());
++    Button cancel = new Button("Cancel");
++    cancel.setCancelButton(true);
++    cancel.setOnAction(e -> stage.close());
++    Region spacer = new Region();
++    HBox.setHgrow(spacer, Priority.ALWAYS);
++    HBox buttons = new HBox(8, winecfg, kill, spacer, cancel, save);
++    buttons.setAlignment(Pos.CENTER_RIGHT);
++    content.getChildren().addAll(scroll, buttons);
++    loading = false;
++  }
++
++  private static Label header(String text) {
++    Label label = new Label(text);
++    label.setStyle("-fx-font-weight: bold; -fx-font-size: 1.1em;");
++    return label;
++  }
++
++  private GridPane grid() {
++    GridPane grid = new GridPane();
++    grid.setHgap(16);
++    grid.setVgap(10);
++    grid.setPadding(new Insets(4, 4, 4, 12));
++    return grid;
++  }
++
++  private void row(GridPane grid, String label, Node control, String hint) {
++    Label l = new Label(label);
++    if (hint != null) {
++      l.setTooltip(new Tooltip(hint));
++      Tooltip.install(control, new Tooltip(hint));
++    }
++    int r = grid.getRowCount();
++    grid.add(l, 0, r);
++    grid.add(control, 1, r);
++  }
++
++  private CheckBox check(String key, boolean selected) {
++    CheckBox box = new CheckBox();
++    box.setSelected(selected);
++    box.selectedProperty().addListener((o, a, b) -> touch(key));
++    return box;
++  }
++
++  private ComboBox<Choice> choiceCombo(String key, List<Choice> choices, String value) {
++    ComboBox<Choice> box = new ComboBox<>();
++    box.getItems().addAll(choices);
++    Choice selected = choices.stream().filter(c -> c.value().equalsIgnoreCase(value)).findFirst().orElse(null);
++    if (selected == null) {
++      selected = new Choice(value, value);
++      box.getItems().add(selected);
++    }
++    box.setValue(selected);
++    box.valueProperty().addListener((o, a, b) -> touch(key));
++    return box;
++  }
++
++  private void touch(String key) {
++    if (!loading) {
++      dirty.add(key);
++    }
++  }
++
++  // ------------------------------------------------------------------ writing
++
++  /** One registry change: {@code wine reg add} (value non-null) or {@code wine reg delete} (value null). */
++  record RegWrite(String key, String name, String type, String value) {
++    List<String> arguments() {
++      String hive = "HKCU\\" + key;
++      return value == null
++          ? List.of("reg", "delete", hive, "/v", name, "/f")
++          : List.of("reg", "add", hive, "/v", name, "/t", type, "/d", value, "/f");
++    }
++  }
++
++  /** The registry changes the edited controls stand for (only those the player touched). */
++  List<RegWrite> registryWrites() {
++    List<RegWrite> writes = new ArrayList<>();
++    if (dirty.contains("retina") && retina != null) {
++      writes.add(new RegWrite(MAC_DRIVER, "RetinaMode", "REG_SZ", retina.isSelected() ? "y" : "n"));
++    }
++    if (dirty.contains("dpi")) {
++      writes.add(new RegWrite(DESKTOP, "LogPixels", "REG_DWORD", dpi.getValue().value()));
++    }
++    if (dirty.contains("renderer")) {
++      String value = renderer.getValue().value();
++      writes.add(new RegWrite(DIRECT3D, "renderer", "REG_SZ", value.isEmpty() ? null : value));
++    }
++    if (dirty.contains("desktop")) {
++      if (virtualDesktop.isSelected()) {
++        writes.add(new RegWrite(EXPLORER, "Desktop", "REG_SZ", "Default"));
++        writes.add(new RegWrite(EXPLORER_DESKTOPS, "Default", "REG_SZ", desktopSize.getValue()));
++      } else if (loadedVirtualDesktop) {
++        writes.add(new RegWrite(EXPLORER, "Desktop", "REG_SZ", null));
++      }
++    }
++    if (dirty.contains("capture") && captureDisplays != null) {
++      writes.add(new RegWrite(MAC_DRIVER, "CaptureDisplaysForFullscreen", "REG_SZ", captureDisplays.isSelected() ? "y" : "n"));
++    }
++    if (dirty.contains("vsync") && verticalSync != null) {
++      writes.add(new RegWrite(MAC_DRIVER, "AllowVerticalSync", "REG_SZ", verticalSync.isSelected() ? "y" : "n"));
++    }
++    return writes;
++  }
++
++  private void save() {
++    List<RegWrite> writes = registryWrites();
++    String version = dirty.contains("version") ? windowsVersion.getValue().value() : null;
++    if (version != null && version.equalsIgnoreCase(loadedVersion)) {
++      version = null;
++    }
++    boolean launchChanged = dirty.contains("sync") || dirty.contains("metalHud") || dirty.contains("avx");
++    WineLaunchSettings launch = new WineLaunchSettings(
++        WineLaunchSettings.Sync.valueOf(sync.getValue().value()),
++        metalHud != null ? metalHud.isSelected() : WineLaunchSettings.load().metalHud(),
++        avx != null ? avx.isSelected() : WineLaunchSettings.load().advertiseAvx());
++    String newVersion = version;
++    stage.getScene().getRoot().setDisable(true);
++    Thread thread = new Thread(() -> {
++      List<String> done = new ArrayList<>();
++      String error = null;
++      try {
++        if (launchChanged) {
++          launch.save();
++          done.add("launch options");
++        }
++        if (!writes.isEmpty() || newVersion != null) {
++          backupRegistry();
++          for (RegWrite write : writes) {
++            int exit = wine(write.arguments());
++            // deleting a value that is not there fails harmlessly
++            if (exit != 0 && write.value() != null) {
++              throw new IOException("wine " + String.join(" ", write.arguments()) + " exited with " + exit);
++            }
++            done.add(write.name());
++          }
++          if (newVersion != null) {
++            int exit = wine(List.of("winecfg", "-v", newVersion));
++            if (exit != 0) {
++              throw new IOException("winecfg -v " + newVersion + " exited with " + exit);
++            }
++            wine(List.of("reg", "add", "HKCU\\Software\\Wine", "/v", "Version", "/t", "REG_SZ", "/d", newVersion, "/f"));
++            done.add("Windows version");
++          }
++        }
++      } catch (IOException e) {
++        error = e.getMessage();
++      } catch (InterruptedException e) {
++        Thread.currentThread().interrupt();
++        error = "interrupted";
++      }
++      String failed = error;
++      Platform.runLater(() -> {
++        stage.getScene().getRoot().setDisable(false);
++        if (failed != null) {
++          new Alert(Alert.AlertType.ERROR, "Saving the wine settings failed: " + failed).showAndWait();
++          return;
++        }
++        status.accept(done.isEmpty() ? "Wine settings: nothing changed."
++            : "Wine settings saved (" + String.join(", ", done) + "). Takes effect for the next game you start.");
++        stage.close();
++      });
++    }, "wine-settings-save");
++    thread.setDaemon(true);
++    thread.start();
++  }
++
++  /** Keeps user.reg and system.reg as *.bak before the first change in this window. */
++  private void backupRegistry() throws IOException {
++    for (String name : List.of("user.reg", "system.reg")) {
++      Path file = prefix.resolve(name);
++      if (Files.isRegularFile(file)) {
++        Files.copy(file, prefix.resolve(name + ".bak"), StandardCopyOption.REPLACE_EXISTING);
++      }
++    }
++  }
++
++  private int wine(List<String> arguments) throws IOException, InterruptedException {
++    List<String> command = new ArrayList<>(WineCommand.wine());
++    command.addAll(arguments);
++    ProcessBuilder builder = new ProcessBuilder(command).redirectErrorStream(true)
++        .redirectOutput(ProcessBuilder.Redirect.DISCARD);
++    builder.environment().put("WINEPREFIX", prefix.toString());
++    builder.environment().putIfAbsent("WINEDEBUG", "-all");
++    return builder.start().waitFor();
++  }
++
++  private void runWine(List<String> arguments, String what) {
++    try {
++      List<String> command = new ArrayList<>(WineCommand.get());
++      command.addAll(arguments);
++      ProcessBuilder builder = new ProcessBuilder(command).redirectErrorStream(true)
++          .redirectOutput(ProcessBuilder.Redirect.DISCARD);
++      builder.environment().put("WINEPREFIX", prefix.toString());
++      builder.start();
++      status.accept("Started " + what + ".");
++    } catch (IOException e) {
++      status.accept("Could not start " + what + ": " + e.getMessage());
++    }
++  }
++
++  /** wineserver -k: ends every wine program in the prefix (a running game included), after asking. */
++  private void stopWine() {
++    Alert confirm = new Alert(Alert.AlertType.CONFIRMATION, "Stop every wine program in " + prefix + "?\n\n"
++        + "A running game, dplaysvr.exe and the client's helpers are ended. The client starts what it needs again.",
++        ButtonType.YES, ButtonType.NO);
++    confirm.initOwner(stage);
++    if (confirm.showAndWait().orElse(ButtonType.NO) != ButtonType.YES) {
++      return;
++    }
++    List<String> wine = WineCommand.wine();
++    Path wineserver = Path.of(wine.get(wine.size() - 1)).resolveSibling("wineserver");
++    try {
++      ProcessBuilder builder = new ProcessBuilder(Files.isExecutable(wineserver) ? wineserver.toString() : "wineserver", "-k")
++          .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD);
++      builder.environment().put("WINEPREFIX", prefix.toString());
++      builder.start();
++      status.accept("Stopped the wine programs in " + prefix + ".");
++    } catch (IOException e) {
++      status.accept("Could not run wineserver -k: " + e.getMessage());
++    }
++  }
++}
+--- /dev/null
++++ b/src/test/java/com/faforever/client/fa/WineSettingsParsingTest.java
+@@ -0,0 +1,84 @@
++package com.faforever.client.fa;
++
++import org.junit.jupiter.api.Test;
++import org.junit.jupiter.api.io.TempDir;
++
++import java.nio.file.Path;
++import java.util.Map;
++
++import static org.junit.jupiter.api.Assertions.assertEquals;
++import static org.junit.jupiter.api.Assertions.assertFalse;
++import static org.junit.jupiter.api.Assertions.assertNull;
++import static org.junit.jupiter.api.Assertions.assertTrue;
++
++class WineSettingsParsingTest {
++
++  private static final String USER_REG = """
++      WINE REGISTRY Version 2
++      ;; All keys relative to \\\\User\\\\S-1-5-21-0-0-0-1000
++
++      #arch=win64
++
++      [Control Panel\\\\Desktop] 1782426417
++      #time=1dd04f1bba7203e
++      "LogPixels"=dword:00000078
++      "Wallpaper"=""
++
++      [Software\\\\Wine] 1782426417
++      "Version"="winxp"
++
++      [Software\\\\Wine\\\\AppDefaults\\\\TotalA.exe\\\\DllOverrides] 1796160760
++      "ddraw"="native,builtin"
++
++      [Software\\\\Wine\\\\Fonts] 1796158530
++      "Codepages"="1252,437"
++      "LogPixels"=dword:00000060
++
++      [Software\\\\Wine\\\\Mac Driver] 1796160760
++      "RetinaMode"="y"
++      "Quoted \\"name\\""="a \\"b\\" c:\\\\path"
++
++      [Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Explorer\\\\Shell Folders] 1782426417
++      "Desktop"=str(2):"%USERPROFILE%\\\\Desktop"
++      "Binary"=hex:01,02,\\
++        03,04
++      """;
++
++  @Test
++  void readsStringsDwordsAndExpandableStrings() {
++    WineRegistryFile reg = WineRegistryFile.parse(USER_REG);
++
++    assertEquals("winxp", reg.get("Software\\Wine", "Version"));
++    assertEquals("120", reg.get("control panel\\desktop", "logpixels"));
++    assertEquals("native,builtin", reg.get("Software\\Wine\\AppDefaults\\TotalA.exe\\DllOverrides", "ddraw"));
++    assertEquals("y", reg.get("Software\\Wine\\Mac Driver", "RetinaMode"));
++    assertEquals("a \"b\" c:\\path", reg.get("Software\\Wine\\Mac Driver", "Quoted \"name\""));
++    assertEquals("%USERPROFILE%\\Desktop",
++        reg.get("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Shell Folders", "Desktop"));
++    assertEquals("", reg.get("Control Panel\\Desktop", "Wallpaper"));
++  }
++
++  @Test
++  void skipsBinaryAndMissingValues() {
++    WineRegistryFile reg = WineRegistryFile.parse(USER_REG);
++
++    assertNull(reg.get("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Shell Folders", "Binary"));
++    assertNull(reg.get("Software\\Wine\\Direct3D", "renderer"));
++    assertFalse(reg.hasKey("Software\\Wine\\Direct3D"));
++    assertTrue(reg.hasKey("software\\wine\\fonts"));
++  }
++
++  @Test
++  void launchSettingsRoundTripAndEnvironment(@TempDir Path dir) throws Exception {
++    Path file = dir.resolve("wine-launch.properties");
++    assertEquals(WineLaunchSettings.DEFAULTS, WineLaunchSettings.load(file));
++    assertTrue(WineLaunchSettings.DEFAULTS.environment(true).isEmpty());
++
++    WineLaunchSettings settings = new WineLaunchSettings(WineLaunchSettings.Sync.MSYNC, true, false);
++    settings.save(file);
++
++    assertEquals(settings, WineLaunchSettings.load(file));
++    assertEquals(Map.of("WINEMSYNC", "1", "MTL_HUD_ENABLED", "1"), settings.environment(true));
++    assertEquals(Map.of("WINEMSYNC", "1"), settings.environment(false));
++  }
++}
+--- /dev/null
++++ b/src/test/java/com/faforever/client/modtest/WineSettingsWindowTest.java
+@@ -0,0 +1,52 @@
++package com.faforever.client.modtest;
++
++import com.faforever.client.fa.WineRegistryFile;
++import org.junit.jupiter.api.Test;
++
++import java.util.List;
++
++import static org.junit.jupiter.api.Assertions.assertEquals;
++import static org.junit.jupiter.api.Assertions.assertFalse;
++import static org.junit.jupiter.api.Assertions.assertTrue;
++
++class WineSettingsWindowTest {
++
++  private static WineRegistryFile reg(String text) {
++    return WineRegistryFile.parse(text);
++  }
++
++  @Test
++  void windowsVersionPrefersUserVersionThenProductName() {
++    assertEquals("winxp", WineSettingsWindow.windowsVersion(reg("[Software\\\\Wine]\n\"Version\"=\"winxp\"\n"), reg("")));
++    WineRegistryFile xp = reg("[Software\\\\Microsoft\\\\Windows NT\\\\CurrentVersion]\n\"ProductName\"=\"Microsoft Windows XP\"\n");
++    assertEquals("winxp", WineSettingsWindow.windowsVersion(reg(""), xp));
++    WineRegistryFile win11 = reg("[Software\\\\Microsoft\\\\Windows NT\\\\CurrentVersion]\n"
++        + "\"ProductName\"=\"Windows 10 Pro\"\n\"CurrentBuildNumber\"=\"22000\"\n");
++    assertEquals("win11", WineSettingsWindow.windowsVersion(reg(""), win11));
++    assertEquals("win10", WineSettingsWindow.windowsVersion(reg(""), reg("")));
++  }
++
++  @Test
++  void dpiPrefersControlPanelThenWineFonts() {
++    assertEquals(96, WineSettingsWindow.dpi(reg("")));
++    assertEquals(96, WineSettingsWindow.dpi(reg("[Software\\\\Wine\\\\Fonts]\n\"LogPixels\"=dword:00000060\n")));
++    assertEquals(144, WineSettingsWindow.dpi(reg("[Control Panel\\\\Desktop]\n\"LogPixels\"=dword:00000090\n"
++        + "[Software\\\\Wine\\\\Fonts]\n\"LogPixels\"=dword:00000060\n")));
++  }
++
++  @Test
++  void yesNoValues() {
++    assertTrue(WineSettingsWindow.yes("y", false));
++    assertTrue(WineSettingsWindow.yes("True", false));
++    assertFalse(WineSettingsWindow.yes("n", true));
++    assertTrue(WineSettingsWindow.yes(null, true));
++  }
++
++  @Test
++  void regWriteArguments() {
++    assertEquals(List.of("reg", "add", "HKCU\\Software\\Wine\\Mac Driver", "/v", "RetinaMode", "/t", "REG_SZ", "/d", "y", "/f"),
++        new WineSettingsWindow.RegWrite(WineSettingsWindow.MAC_DRIVER, "RetinaMode", "REG_SZ", "y").arguments());
++    assertEquals(List.of("reg", "delete", "HKCU\\Software\\Wine\\Direct3D", "/v", "renderer", "/f"),
++        new WineSettingsWindow.RegWrite(WineSettingsWindow.DIRECT3D, "renderer", "REG_SZ", null).arguments());
++  }
++}

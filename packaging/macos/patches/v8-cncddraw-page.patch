@@ -1,0 +1,1410 @@
+--- a/packaging/macos/make-app.sh
++++ b/packaging/macos/make-app.sh
+@@ -208,6 +208,14 @@
+   fi
+ fi
+ 
++# cnc-ddraw: the ddraw.dll in each game folder only loads under wine when ddraw is overridden to native. Scope it
++# to TotalA.exe so other programs keep wine's builtin ddraw.
++if ! grep -A3 -F '[Software\\Wine\\AppDefaults\\TotalA.exe\\DllOverrides]' "$WINEPREFIX/user.reg" 2>/dev/null | grep -q '"ddraw"="native'; then
++  echo "--- setting ddraw=native,builtin for TotalA.exe in $WINEPREFIX"
++  "$WINE" reg add 'HKCU\Software\Wine\AppDefaults\TotalA.exe\DllOverrides' /v ddraw /t REG_SZ /d native,builtin /f >/dev/null 2>&1 \
++    || echo "--- could not set the ddraw override"
++fi
++
+ # The client resolves lib/ and natives/ relative to the working directory
+ cd "$RES/app" || exit 1
+ exec "$JAVA" \
+--- a/src/main/java/com/faforever/client/modtest/ModTestController.java
++++ b/src/main/java/com/faforever/client/modtest/ModTestController.java
+@@ -12,6 +12,9 @@
+ import com.faforever.client.main.event.NavigateEvent;
+ import com.faforever.client.mod.FeaturedMod;
+ import com.faforever.client.mod.ModService;
++import com.faforever.client.notification.ImmediateNotification;
++import com.faforever.client.notification.NotificationService;
++import com.faforever.client.notification.Severity;
+ import com.faforever.client.preferences.PreferencesService;
+ import com.faforever.client.preferences.TotalAnnihilationPrefs;
+ import com.faforever.client.ui.preferences.event.GameDirectoryChooseEvent;
+@@ -63,6 +66,7 @@
+   private final OaInstallationService oaInstallationService;
+   private final PlatformService platformService;
+   private final EventBus eventBus;
++  private final NotificationService notificationService;
+ 
+   public VBox modTestRoot;
+   public VBox rowsBox;
+@@ -149,6 +153,9 @@
+         checks.add(checkWine());
+         checks.add(checkNativeDplay());
+         checks.add(checkDplayRegistration(mod, folder));
++        if (folder != null) {
++          checks.add(checkCncDdraw(folder));
++        }
+       }
+     }
+     return new ModReport(mod, displayName == null ? mod : displayName, oa ? "Open Annihilation" : "Cavedog TA", checks, folder);
+@@ -251,6 +258,26 @@
+     return new Check(true, "DirectPlay registration: " + registeredPath);
+   }
+ 
++  private Check checkCncDdraw(Path folder) {
++    boolean dll = CncDdraw.isCncDdraw(folder.resolve("ddraw.dll"));
++    boolean config = CncDdraw.findConfig(folder) != null;
++    boolean override = CncDdraw.isOverrideSet(winePrefix());
++    if (dll && config && override) {
++      return new Check(true, "cnc-ddraw installed, and wine loads it for TotalA.exe (ddraw=native,builtin)");
++    }
++    List<String> problems = new ArrayList<>();
++    if (!dll) {
++      problems.add(Files.exists(folder.resolve("ddraw.dll")) ? "ddraw.dll is not cnc-ddraw" : "no ddraw.dll");
++    }
++    if (!config) {
++      problems.add("no " + String.join(" or ", CncDdraw.CONFIG_EXES));
++    }
++    if (!override) {
++      problems.add("wine override ddraw=native not set");
++    }
++    return new Check(false, "cnc-ddraw: " + String.join(", ", problems) + " (use cnc-ddraw config)");
++  }
++
+   private List<Check> checkOa(String mod) {
+     List<Check> checks = new ArrayList<>();
+     InstalledOa installed = oaInstallationService.findInstalled(mod);
+@@ -307,6 +334,17 @@
+     Button openLog = new Button("Open log");
+     openLog.setOnAction(e -> openLog(mod));
+     HBox actions = new HBox(8, launch, register, setUp, openFolder, openLog);
++    Button cncConfig = new Button("cnc-ddraw config");
++    cncConfig.setDisable(report.folder() == null || report.engine().startsWith("Open"));
++    // On Linux/macOS cnc-ddraw's own config tool does not run under wine, so the client edits ddraw.ini itself
++    cncConfig.setOnAction(e -> {
++      if (HostPlatform.runsExeThroughWine()) {
++        openCncDdrawSettings(mod, report.folder());
++      } else {
++        cncDdrawConfig(mod, report.folder(), cncConfig);
++      }
++    });
++    actions.getChildren().add(cncConfig);
+     actions.setAlignment(Pos.CENTER_LEFT);
+ 
+     VBox box = new VBox(6, header, checks, actions);
+@@ -353,6 +391,71 @@
+     }));
+   }
+ 
++  /**
++   * Opens cnc-ddraw's config tool through wine from the mod folder. Installs cnc-ddraw first only when the folder has
++   * no config tool, and sets the prefix overrides it needs.
++   */
++  private void cncDdrawConfig(String mod, Path folder, Button button) {
++    button.setDisable(true);
++    statusLabel.setText("Opening cnc-ddraw config for " + mod + "…");
++    CompletableFuture.runAsync(() -> {
++      Path logFile = preferencesService.getNewLogFile("cncddraw_" + mod, 0);
++      try {
++        StringBuilder done = new StringBuilder();
++        if (CncDdraw.findConfig(folder) == null) {
++          CncDdraw.install(folder, preferencesService.getCacheDirectory().resolve("cnc-ddraw"));
++          done.append("installed cnc-ddraw into ").append(folder).append("; ");
++        }
++        if (!CncDdraw.isOverrideSet(winePrefix())) {
++          CncDdraw.setOverride();
++          done.append("set ddraw=native,builtin for TotalA.exe; ");
++        }
++        Path configExe = CncDdraw.findConfig(folder);
++        Process config = CncDdraw.openConfig(configExe, logFile);
++        String opened = done + "opened " + configExe.getFileName() + " from " + folder + ".";
++        JavaFxUtil.runLater(() -> statusLabel.setText(opened));
++        config.onExit().thenAccept(p -> {
++          if (p.exitValue() != 0) {
++            reportCncDdrawFailure(mod, configExe.getFileName() + " exited with code " + p.exitValue(), logFile);
++          }
++        });
++      } catch (IOException | RuntimeException e) {
++        log.warn("Mod Test: cnc-ddraw config failed for {}", mod, e);
++        reportCncDdrawFailure(mod, e.getMessage(), logFile);
++      } catch (InterruptedException e) {
++        Thread.currentThread().interrupt();
++      } finally {
++        JavaFxUtil.runLater(() -> button.setDisable(false));
++      }
++    });
++  }
++
++  private void reportCncDdrawFailure(String mod, String problem, Path logFile) {
++    JavaFxUtil.runLater(() -> {
++      statusLabel.setText("cnc-ddraw config for " + mod + " failed: " + problem);
++      notificationService.addNotification(new ImmediateNotification("cnc-ddraw config",
++          "cnc-ddraw config for " + mod + " failed: " + problem + "\n\nLog: " + logFile, Severity.ERROR));
++    });
++  }
++
++  /** Linux/macOS: the client's own cnc-ddraw settings page for the mod folder (see {@link CncDdrawSettingsWindow}). */
++  private void openCncDdrawSettings(String mod, Path folder) {
++    new CncDdrawSettingsWindow(modTestRoot.getScene().getWindow(), folder,
++        preferencesService.getCacheDirectory().resolve("cnc-ddraw"), message -> statusLabel.setText(message)).show();
++    if (!CncDdraw.isOverrideSet(winePrefix())) {
++      CompletableFuture.runAsync(() -> {
++        try {
++          CncDdraw.setOverride();
++          JavaFxUtil.runLater(() -> statusLabel.setText("Set ddraw=native,builtin for TotalA.exe, so wine loads cnc-ddraw."));
++        } catch (IOException e) {
++          log.warn("Mod Test: could not set the ddraw override", e);
++        } catch (InterruptedException e) {
++          Thread.currentThread().interrupt();
++        }
++      });
++    }
++  }
++
+   private void openLog(String mod) {
+     Path log = lastLogs.get(mod);
+     if (log == null || !Files.exists(log)) {
+--- a/build.gradle
++++ b/build.gradle
+@@ -246,6 +246,7 @@
+   include '**/mod/FeaturedModArchiveExtractorTest.java'
+   // Which helper flavour / wine prefix each host uses (Linux ELF, macOS .exe via wine, Windows .exe).
+   include '**/fa/HostPlatformTest.java'
++  include '**/modtest/CncDdrawIniTest.java'
+   // Test base classes / shared utilities — required by tests in the
+   // included packages above. Don't include broken siblings of these.
+   include '**/test/AbstractPlainJavaFxTest.java'
+--- /dev/null
++++ b/src/main/java/com/faforever/client/modtest/CncDdraw.java
+@@ -0,0 +1,205 @@
++package com.faforever.client.modtest;
++
++import com.faforever.client.fa.HostPlatform;
++import com.faforever.client.fa.WineCommand;
++import lombok.extern.slf4j.Slf4j;
++
++import java.io.IOException;
++import java.net.URI;
++import java.net.http.HttpClient;
++import java.net.http.HttpRequest;
++import java.net.http.HttpResponse;
++import java.nio.charset.StandardCharsets;
++import java.nio.file.Files;
++import java.nio.file.Path;
++import java.nio.file.StandardCopyOption;
++import java.time.Duration;
++import java.util.ArrayList;
++import java.util.List;
++import java.util.Locale;
++import java.util.regex.Matcher;
++import java.util.regex.Pattern;
++import java.util.zip.ZipEntry;
++import java.util.zip.ZipInputStream;
++
++/**
++ * cnc-ddraw (github.com/FunkyFr3sh/cnc-ddraw) for Total Annihilation under wine: a ddraw.dll replacement that lives in
++ * the game folder beside TotalA.exe, with ddraw.ini and its own "cnc-ddraw config.exe". Wine only loads it when ddraw
++ * is overridden to native for TotalA.exe.
++ */
++@Slf4j
++final class CncDdraw {
++
++  static final String CONFIG_EXE = "cnc-ddraw config.exe";
++  /** The names cnc-ddraw's config tool goes by: the release's own, and the hyphenated one some packs use. */
++  static final List<String> CONFIG_EXES = List.of(CONFIG_EXE, "cnc-ddraw-config.exe");
++  private static final String RELEASES_API = "https://api.github.com/repos/FunkyFr3sh/cnc-ddraw/releases/latest";
++  private static final String ASSET_NAME = "cnc-ddraw.zip";
++  private static final String OVERRIDE_KEY = "HKCU\\Software\\Wine\\AppDefaults\\TotalA.exe\\DllOverrides";
++  private static final String OVERRIDE_SECTION = "[Software\\\\Wine\\\\AppDefaults\\\\TotalA.exe\\\\DllOverrides]";
++  private static final String GLOBAL_SECTION = "[Software\\\\Wine\\\\DllOverrides]";
++
++  private CncDdraw() {
++  }
++
++  /** Whether the ddraw.dll in {@code folder} is cnc-ddraw (its binary names the project). */
++  static boolean isCncDdraw(Path ddrawDll) {
++    if (!Files.isRegularFile(ddrawDll)) {
++      return false;
++    }
++    try {
++      String text = new String(Files.readAllBytes(ddrawDll), StandardCharsets.ISO_8859_1);
++      return text.contains("cnc-ddraw");
++    } catch (IOException e) {
++      return false;
++    }
++  }
++
++  /** The config tool in {@code folder} under either of its names, or null. */
++  static Path findConfig(Path folder) {
++    return CONFIG_EXES.stream().map(folder::resolve).filter(Files::isRegularFile).findFirst().orElse(null);
++  }
++
++  static boolean isInstalled(Path folder) {
++    return isCncDdraw(folder.resolve("ddraw.dll")) && findConfig(folder) != null;
++  }
++
++  /** Whether the prefix's user.reg makes TotalA.exe (or every program) load a native ddraw.dll. */
++  static boolean isOverrideSet(Path winePrefix) {
++    List<String> lines;
++    try {
++      lines = Files.readAllLines(winePrefix.resolve("user.reg"), StandardCharsets.ISO_8859_1);
++    } catch (IOException e) {
++      return false;
++    }
++    String section = null;
++    for (String line : lines) {
++      if (line.startsWith("[")) {
++        section = line;
++        continue;
++      }
++      if (section != null && (section.startsWith(OVERRIDE_SECTION) || section.startsWith(GLOBAL_SECTION))
++          && line.startsWith("\"ddraw\"=\"native")) {
++        return true;
++      }
++    }
++    return false;
++  }
++
++  /** Sets ddraw=native,builtin for TotalA.exe with {@code wine reg add} (WINEPREFIX comes from the environment). */
++  static void setOverride() throws IOException, InterruptedException {
++    regAdd(OVERRIDE_KEY, "ddraw", "native,builtin");
++  }
++
++  private static void regAdd(String key, String name, String value) throws IOException, InterruptedException {
++    List<String> command = new ArrayList<>(WineCommand.get());
++    command.addAll(List.of("reg", "add", key, "/v", name, "/t", "REG_SZ", "/d", value, "/f"));
++    Process process = new ProcessBuilder(command).redirectErrorStream(true)
++        .redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
++    if (process.waitFor() != 0) {
++      throw new IOException("wine reg add " + key + " exited with " + process.exitValue());
++    }
++  }
++
++  /**
++   * Puts cnc-ddraw into {@code folder} from the latest release (cached in {@code cacheDir}): a ddraw.dll that is not
++   * cnc-ddraw is kept as ddraw.dll.orig, and an existing ddraw.ini is kept.
++   */
++  static void install(Path folder, Path cacheDir) throws IOException, InterruptedException {
++    Path zip = download(cacheDir);
++    Path ddraw = folder.resolve("ddraw.dll");
++    if (Files.isRegularFile(ddraw) && !isCncDdraw(ddraw)) {
++      Files.move(ddraw, folder.resolve("ddraw.dll.orig"), StandardCopyOption.REPLACE_EXISTING);
++    }
++    Path root = folder.toAbsolutePath().normalize();
++    try (ZipInputStream in = new ZipInputStream(Files.newInputStream(zip))) {
++      ZipEntry entry;
++      while ((entry = in.getNextEntry()) != null) {
++        Path target = root.resolve(entry.getName()).normalize();
++        if (!target.startsWith(root)) {
++          continue; // never write outside the game folder
++        }
++        if (entry.isDirectory()) {
++          Files.createDirectories(target);
++          continue;
++        }
++        if (target.getFileName().toString().equalsIgnoreCase("ddraw.ini") && Files.exists(target)) {
++          continue; // keep the player's settings
++        }
++        Files.createDirectories(target.getParent());
++        Files.copy(in, target, StandardCopyOption.REPLACE_EXISTING);
++      }
++    }
++    log.info("cnc-ddraw installed into {}", folder);
++  }
++
++  /** The release's default ddraw.ini (from the cached cnc-ddraw zip, downloading it if needed). */
++  static byte[] defaultIni(Path cacheDir) throws IOException, InterruptedException {
++    Path zip = download(cacheDir);
++    try (ZipInputStream in = new ZipInputStream(Files.newInputStream(zip))) {
++      ZipEntry entry;
++      while ((entry = in.getNextEntry()) != null) {
++        if (entry.getName().equalsIgnoreCase("ddraw.ini")) {
++          return in.readAllBytes();
++        }
++      }
++    }
++    throw new IOException("No ddraw.ini in " + zip.getFileName());
++  }
++
++  static Path download(Path cacheDir) throws IOException, InterruptedException {
++    Files.createDirectories(cacheDir);
++    HttpClient client = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL)
++        .connectTimeout(Duration.ofSeconds(20)).build();
++    String json;
++    try {
++      json = client.send(HttpRequest.newBuilder(URI.create(RELEASES_API))
++              .header("Accept", "application/vnd.github+json").header("User-Agent", "taf-client").build(),
++          HttpResponse.BodyHandlers.ofString()).body();
++    } catch (IOException e) {
++      Path cached = newestCached(cacheDir);
++      if (cached != null) {
++        return cached;
++      }
++      throw e;
++    }
++    String tag = find(json, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"");
++    String url = find(json, "\"browser_download_url\"\\s*:\\s*\"([^\"]*/" + Pattern.quote(ASSET_NAME) + ")\"");
++    if (url == null) {
++      throw new IOException("No " + ASSET_NAME + " in the latest cnc-ddraw release");
++    }
++    Path zip = cacheDir.resolve("cnc-ddraw-" + (tag == null ? "latest" : tag.replaceAll("[^A-Za-z0-9._-]", "_")) + ".zip");
++    if (!Files.isRegularFile(zip)) {
++      Path part = cacheDir.resolve(zip.getFileName() + ".part");
++      HttpResponse<Path> response = client.send(HttpRequest.newBuilder(URI.create(url))
++          .header("User-Agent", "taf-client").build(), HttpResponse.BodyHandlers.ofFile(part));
++      if (response.statusCode() != 200) {
++        Files.deleteIfExists(part);
++        throw new IOException("Downloading cnc-ddraw failed: HTTP " + response.statusCode());
++      }
++      Files.move(part, zip, StandardCopyOption.REPLACE_EXISTING);
++    }
++    return zip;
++  }
++
++  private static Path newestCached(Path cacheDir) throws IOException {
++    try (var files = Files.list(cacheDir)) {
++      return files.filter(f -> f.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".zip"))
++          .max((a, b) -> Long.compare(a.toFile().lastModified(), b.toFile().lastModified())).orElse(null);
++    }
++  }
++
++  private static String find(String text, String regex) {
++    Matcher matcher = Pattern.compile(regex).matcher(text);
++    return matcher.find() ? matcher.group(1) : null;
++  }
++
++  /** Starts the config tool through wine from the game folder, its output going to {@code logFile}. */
++  static Process openConfig(Path configExe, Path logFile) throws IOException {
++    return new ProcessBuilder(HostPlatform.commandFor(configExe))
++        .directory(configExe.getParent().toFile())
++        .redirectErrorStream(true)
++        .redirectOutput(logFile.toFile())
++        .start();
++  }
++}
+--- /dev/null
++++ b/src/main/java/com/faforever/client/modtest/CncDdrawIni.java
+@@ -0,0 +1,196 @@
++package com.faforever.client.modtest;
++
++import java.io.IOException;
++import java.nio.charset.StandardCharsets;
++import java.nio.file.Files;
++import java.nio.file.Path;
++import java.util.ArrayList;
++import java.util.LinkedHashMap;
++import java.util.List;
++import java.util.Locale;
++import java.util.Map;
++
++/**
++ * A minimal editor for cnc-ddraw's ddraw.ini that changes nothing it is not asked to: comments, blank lines, order,
++ * unknown keys, other sections and the file's line endings stay as they are. Setting a key rewrites only the value
++ * part of its line; a key that is not in the section yet is added after the section's last key.
++ */
++final class CncDdrawIni {
++
++  /** Each line without its terminator; the terminators separately, so the file is written back byte for byte. */
++  private final List<String> lines = new ArrayList<>();
++  private final List<String> endings = new ArrayList<>();
++  private final String newline;
++
++  private CncDdrawIni(String text) {
++    int start = 0;
++    int crlf = 0;
++    int lf = 0;
++    while (start < text.length()) {
++      int nl = text.indexOf('\n', start);
++      if (nl < 0) {
++        lines.add(text.substring(start));
++        endings.add("");
++        break;
++      }
++      boolean cr = nl > start && text.charAt(nl - 1) == '\r';
++      lines.add(text.substring(start, cr ? nl - 1 : nl));
++      endings.add(cr ? "\r\n" : "\n");
++      if (cr) {
++        crlf++;
++      } else {
++        lf++;
++      }
++      start = nl + 1;
++    }
++    newline = crlf >= lf && crlf > 0 ? "\r\n" : (lf > 0 ? "\n" : "\r\n");
++  }
++
++  static CncDdrawIni parse(String text) {
++    return new CncDdrawIni(text);
++  }
++
++  /** ISO-8859-1 maps every byte to one char and back, so whatever the file holds survives a round trip. */
++  static CncDdrawIni read(Path file) throws IOException {
++    return parse(Files.exists(file) ? Files.readString(file, StandardCharsets.ISO_8859_1) : "");
++  }
++
++  void write(Path file) throws IOException {
++    Files.writeString(file, toString(), StandardCharsets.ISO_8859_1);
++  }
++
++  @Override
++  public String toString() {
++    StringBuilder out = new StringBuilder();
++    for (int i = 0; i < lines.size(); i++) {
++      out.append(lines.get(i)).append(endings.get(i));
++    }
++    return out.toString();
++  }
++
++  private static String sectionName(String line) {
++    String trimmed = line.trim();
++    if (trimmed.startsWith("[") && trimmed.indexOf(']') > 0) {
++      return trimmed.substring(1, trimmed.indexOf(']')).trim();
++    }
++    return null;
++  }
++
++  private static boolean isComment(String line) {
++    String trimmed = line.trim();
++    return trimmed.startsWith(";") || trimmed.startsWith("#");
++  }
++
++  /** Index of the key's line in the section, or -1. Keys and section names compare case-insensitively. */
++  private int find(String section, String key) {
++    String current = null;
++    for (int i = 0; i < lines.size(); i++) {
++      String line = lines.get(i);
++      String name = sectionName(line);
++      if (name != null) {
++        current = name;
++        continue;
++      }
++      if (current == null || !current.equalsIgnoreCase(section) || isComment(line)) {
++        continue;
++      }
++      int eq = line.indexOf('=');
++      if (eq > 0 && line.substring(0, eq).trim().equalsIgnoreCase(key)) {
++        return i;
++      }
++    }
++    return -1;
++  }
++
++  /** The key's value in the section (trimmed), or null when it is not set. */
++  String get(String section, String key) {
++    int i = find(section, key);
++    if (i < 0) {
++      return null;
++    }
++    String line = lines.get(i);
++    return line.substring(line.indexOf('=') + 1).trim();
++  }
++
++  boolean hasSection(String section) {
++    return lines.stream().map(CncDdrawIni::sectionName).anyMatch(section::equalsIgnoreCase);
++  }
++
++  /** All keys set in the section, in file order (lower-case key → value). */
++  Map<String, String> section(String section) {
++    Map<String, String> values = new LinkedHashMap<>();
++    String current = null;
++    for (String line : lines) {
++      String name = sectionName(line);
++      if (name != null) {
++        current = name;
++        continue;
++      }
++      int eq = line.indexOf('=');
++      if (current != null && current.equalsIgnoreCase(section) && !isComment(line) && eq > 0) {
++        values.putIfAbsent(line.substring(0, eq).trim().toLowerCase(Locale.ROOT), line.substring(eq + 1).trim());
++      }
++    }
++    return values;
++  }
++
++  /** Sets the key; returns whether the file text changed. */
++  boolean set(String section, String key, String value) {
++    int i = find(section, key);
++    if (i >= 0) {
++      String line = lines.get(i);
++      int eq = line.indexOf('=');
++      String rest = line.substring(eq + 1);
++      // keep the spacing around the old value ("key = value" stays "key = new")
++      int lead = 0;
++      while (lead < rest.length() && Character.isWhitespace(rest.charAt(lead))) {
++        lead++;
++      }
++      int trail = rest.length();
++      while (trail > lead && Character.isWhitespace(rest.charAt(trail - 1))) {
++        trail--;
++      }
++      String updated = line.substring(0, eq + 1) + rest.substring(0, lead) + value + rest.substring(trail);
++      if (updated.equals(line)) {
++        return false;
++      }
++      lines.set(i, updated);
++      return true;
++    }
++    // Not set yet: add it after the last key of the section, or create the section at the end
++    int sectionStart = -1;
++    int lastKey = -1;
++    String current = null;
++    for (int j = 0; j < lines.size(); j++) {
++      String line = lines.get(j);
++      String name = sectionName(line);
++      if (name != null) {
++        current = name;
++        if (name.equalsIgnoreCase(section) && sectionStart < 0) {
++          sectionStart = j;
++        }
++        continue;
++      }
++      if (current != null && current.equalsIgnoreCase(section) && !isComment(line) && line.indexOf('=') > 0) {
++        lastKey = j;
++      }
++    }
++    if (sectionStart < 0) {
++      if (!lines.isEmpty() && endings.get(endings.size() - 1).isEmpty()) {
++        endings.set(endings.size() - 1, newline);
++      }
++      lines.add("[" + section + "]");
++      endings.add(newline);
++      lines.add(key + "=" + value);
++      endings.add(newline);
++      return true;
++    }
++    int at = (lastKey >= 0 ? lastKey : sectionStart) + 1;
++    if (endings.get(at - 1).isEmpty()) {
++      endings.set(at - 1, newline);
++    }
++    lines.add(at, key + "=" + value);
++    endings.add(at, at < lines.size() - 1 ? newline : "");
++    return true;
++  }
++}
+--- /dev/null
++++ b/src/main/java/com/faforever/client/modtest/CncDdrawSettingsWindow.java
+@@ -0,0 +1,630 @@
++package com.faforever.client.modtest;
++
++import com.faforever.client.fa.HostPlatform;
++import javafx.geometry.Insets;
++import javafx.geometry.Pos;
++import javafx.scene.Node;
++import javafx.scene.Scene;
++import javafx.scene.control.Alert;
++import javafx.scene.control.Button;
++import javafx.scene.control.ButtonType;
++import javafx.scene.control.CheckBox;
++import javafx.scene.control.ComboBox;
++import javafx.scene.control.Label;
++import javafx.scene.control.Tab;
++import javafx.scene.control.TabPane;
++import javafx.scene.control.TextField;
++import javafx.scene.control.Tooltip;
++import javafx.scene.input.KeyCode;
++import javafx.scene.layout.GridPane;
++import javafx.scene.layout.HBox;
++import javafx.scene.layout.Priority;
++import javafx.scene.layout.Region;
++import javafx.scene.layout.VBox;
++import javafx.stage.Modality;
++import javafx.stage.Stage;
++import javafx.stage.Window;
++import lombok.extern.slf4j.Slf4j;
++
++import java.io.IOException;
++import java.nio.file.Files;
++import java.nio.file.Path;
++import java.nio.file.StandardCopyOption;
++import java.util.ArrayList;
++import java.util.LinkedHashMap;
++import java.util.LinkedHashSet;
++import java.util.List;
++import java.util.Locale;
++import java.util.Map;
++import java.util.Set;
++import java.util.function.Consumer;
++import java.util.stream.Stream;
++
++/**
++ * cnc-ddraw's settings for one game folder, for Linux and macOS where its own "cnc-ddraw config.exe" does not run
++ * under wine. Mirrors that tool (github.com/FunkyFr3sh/cnc-ddraw, config/ConfigFormUnit.cpp): the same four pages,
++ * labels, choices and the same mapping onto the [ddraw] section of ddraw.ini. Unlike the tool, only the settings
++ * the player changes are written, and the rest of the file is left exactly as it was.
++ */
++@Slf4j
++final class CncDdrawSettingsWindow {
++
++  static final String SECTION = "ddraw";
++  private static final String UPSCALE_HINT = "Upscaling must be enabled for this setting to work.\n\n";
++  private static final String SHADER_HINT = "Some of the shaders only work when upscaling is enabled.\n\n";
++  private static final String ENABLE_UPSCALE_HINT = "To enable upscaling, set your presentation to either 'Borderless'\n"
++      + "or 'Fullscreen Upscaled'. For the 'Windowed' presentation,\nyou must resize or maximize the window.";
++
++  private static final List<String> PRESENTATIONS = List.of("Fullscreen", "Fullscreen Upscaled", "Borderless", "Windowed");
++  private static final List<String> RENDERERS = List.of("Automatic", "Direct3D 9", "OpenGL", "GDI");
++  private static final List<String> D3D9_FILTERS = List.of("Nearest neighbor", "Bilinear", "Bicubic (Catmull-Rom)", "Lanczos");
++  private static final List<String> BUILTIN_SHADERS = List.of("Nearest neighbor", "Bilinear", "Bicubic", "Lanczos", "xBR-lv2");
++  private static final List<String> GAME_SPEEDS = List.of("No limit", "Sync with monitor refresh rate",
++      "Emulate 60hz refresh rate monitor", "1000 ticks per second", "500 ticks per second", "250 ticks per second",
++      "125 ticks per second", "60 ticks per second", "30 ticks per second", "25 ticks per second", "15 ticks per second");
++  private static final List<Integer> GAME_SPEED_VALUES = List.of(-1, -2, 0, 1000, 500, 250, 125, 60, 30, 25, 15);
++
++  private final Path folder;
++  private final Path iniFile;
++  private final Path cacheDir;
++  private final Consumer<String> status;
++  private final Stage stage = new Stage();
++  private final VBox content = new VBox(10);
++
++  private CncDdrawIni ini;
++  /** Which settings the player touched since loading; only these are written. */
++  private final Set<String> dirty = new LinkedHashSet<>();
++  private boolean loading;
++
++  // the tool keeps these to restore a non-default value when a switch is turned back on
++  private int maxfps;
++  private int savesettings;
++  private int resolutions;
++  private int minfps;
++
++  private ComboBox<String> presentation;
++  private CheckBox maintas;
++  private CheckBox vsync;
++  private CheckBox adjmouse;
++  private CheckBox lockCursor;
++  private ComboBox<String> renderer;
++  private Label shaderLabel;
++  private ComboBox<String> shader;
++  private ComboBox<String> d3d9Filter;
++  private CheckBox maxfpsChk;
++  private CheckBox border;
++  private CheckBox boxing;
++  private CheckBox savesettingsChk;
++  private final Map<String, HotkeyField> hotkeys = new LinkedHashMap<>();
++  private ComboBox<String> gameSpeed;
++  private CheckBox noactivateapp;
++  private CheckBox resolutionsChk;
++  private CheckBox minfpsChk;
++  private CheckBox fixPerformance;
++  private CheckBox nonexclusive;
++
++  CncDdrawSettingsWindow(Window owner, Path folder, Path cacheDir, Consumer<String> status) {
++    this.folder = folder;
++    this.iniFile = folder.resolve("ddraw.ini");
++    this.cacheDir = cacheDir;
++    this.status = status;
++    stage.initOwner(owner);
++    stage.initModality(Modality.NONE);
++    stage.setTitle("cnc-ddraw config: " + folder);
++    content.setPadding(new Insets(12));
++    stage.setScene(new Scene(content, 640, 520));
++  }
++
++  void show() {
++    rebuild();
++    stage.show();
++    stage.toFront();
++  }
++
++  private void rebuild() {
++    content.getChildren().clear();
++    if (!CncDdraw.isCncDdraw(folder.resolve("ddraw.dll")) || !Files.isRegularFile(iniFile)) {
++      Label missing = new Label("cnc-ddraw is not installed in " + folder + ".\n\n"
++          + "Install the latest release from github.com/FunkyFr3sh/cnc-ddraw into this folder? A ddraw.dll that is not "
++          + "cnc-ddraw is kept as ddraw.dll.orig.");
++      missing.setWrapText(true);
++      Button install = new Button("Install cnc-ddraw");
++      Button close = new Button("Cancel");
++      close.setOnAction(e -> stage.close());
++      install.setOnAction(e -> {
++        install.setDisable(true);
++        Thread thread = new Thread(() -> {
++          String message;
++          try {
++            CncDdraw.install(folder, cacheDir);
++            message = "Installed cnc-ddraw into " + folder;
++          } catch (IOException | RuntimeException ex) {
++            message = "Installing cnc-ddraw failed: " + ex.getMessage();
++          } catch (InterruptedException ex) {
++            Thread.currentThread().interrupt();
++            message = "Installing cnc-ddraw was interrupted";
++          }
++          String result = message;
++          javafx.application.Platform.runLater(() -> {
++            status.accept(result);
++            rebuild();
++          });
++        }, "cnc-ddraw-install");
++        thread.setDaemon(true);
++        thread.start();
++      });
++      content.getChildren().addAll(missing, new HBox(8, install, close));
++      return;
++    }
++    try {
++      ini = CncDdrawIni.read(iniFile);
++    } catch (IOException e) {
++      content.getChildren().add(new Label("Cannot read " + iniFile + ": " + e.getMessage()));
++      return;
++    }
++    dirty.clear();
++    loading = true;
++
++    TabPane tabs = new TabPane();
++    tabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
++    tabs.getTabs().add(new Tab("Display Settings", displayPage()));
++    tabs.getTabs().add(new Tab("Advanced Settings", advancedPage()));
++    if (!bool("hide_compat_tab", false)) {
++      tabs.getTabs().add(new Tab("Compatibility Settings", compatibilityPage()));
++    }
++    tabs.getTabs().add(new Tab("Hotkey Settings", hotkeyPage()));
++    VBox.setVgrow(tabs, Priority.ALWAYS);
++
++    content.getChildren().add(tabs);
++    if (HostPlatform.isMac()) {
++      Label mac = new Label("On macOS, the OpenGL renderer is the most reliable choice under wine.");
++      mac.setWrapText(true);
++      mac.setStyle("-fx-opacity: 0.8;");
++      content.getChildren().add(mac);
++    }
++    String gameSection = gameSectionNote();
++    if (gameSection != null) {
++      Label note = new Label(gameSection);
++      note.setWrapText(true);
++      note.setStyle("-fx-opacity: 0.8;");
++      content.getChildren().add(note);
++    }
++
++    Button save = new Button("Save");
++    save.setDefaultButton(true);
++    save.setOnAction(e -> save());
++    Button reset = new Button("Restore default settings");
++    reset.setVisible(bool("allow_reset", true));
++    reset.setOnAction(e -> restoreDefaults());
++    Button cancel = new Button("Cancel");
++    cancel.setCancelButton(true);
++    cancel.setOnAction(e -> stage.close());
++    Region spacer = new Region();
++    HBox.setHgrow(spacer, Priority.ALWAYS);
++    HBox buttons = new HBox(8, reset, spacer, cancel, save);
++    buttons.setAlignment(Pos.CENTER_RIGHT);
++    content.getChildren().add(buttons);
++    loading = false;
++  }
++
++  /** cnc-ddraw applies a [TotalA] section (named after the game's exe) over [ddraw]; say which keys it overrides. */
++  private String gameSectionNote() {
++    try (Stream<Path> files = Files.list(folder)) {
++      List<String> exes = files.map(f -> f.getFileName().toString())
++          .filter(n -> n.toLowerCase(Locale.ROOT).endsWith(".exe") && !n.toLowerCase(Locale.ROOT).startsWith("cnc-ddraw"))
++          .map(n -> n.substring(0, n.length() - 4))
++          .toList();
++      List<String> notes = new ArrayList<>();
++      for (String exe : exes) {
++        if (ini.hasSection(exe)) {
++          Map<String, String> values = ini.section(exe);
++          if (!values.isEmpty()) {
++            List<String> pairs = values.entrySet().stream().map(en -> en.getKey() + "=" + en.getValue()).toList();
++            notes.add("[" + exe + "] overrides for " + exe + ".exe: " + String.join(", ", pairs));
++          }
++        }
++      }
++      return notes.isEmpty() ? null : String.join("\n", notes);
++    } catch (IOException e) {
++      return null;
++    }
++  }
++
++  // ------------------------------------------------------------------ reading, as GetBool/ReadInteger in the tool
++
++  private String raw(String key) {
++    return ini.get(SECTION, key);
++  }
++
++  private boolean bool(String key, boolean def) {
++    String value = raw(key);
++    if (value == null) {
++      return def;
++    }
++    String v = value.toLowerCase(Locale.ROOT);
++    return v.equals("true") || v.equals("yes") || v.equals("1");
++  }
++
++  private int integer(String key, int def) {
++    String value = raw(key);
++    if (value == null || value.isBlank()) {
++      return def;
++    }
++    try {
++      return Integer.decode(value.trim());
++    } catch (NumberFormatException e) {
++      return def;
++    }
++  }
++
++  // ------------------------------------------------------------------ pages
++
++  private GridPane grid() {
++    GridPane grid = new GridPane();
++    grid.setHgap(16);
++    grid.setVgap(10);
++    grid.setPadding(new Insets(14));
++    return grid;
++  }
++
++  private void row(GridPane grid, String label, Node control, String hint) {
++    Label l = new Label(label);
++    if (hint != null) {
++      Tooltip tip = new Tooltip(hint);
++      l.setTooltip(tip);
++      if (control instanceof javafx.scene.control.Control c) {
++        c.setTooltip(new Tooltip(hint));
++      }
++    }
++    int r = grid.getRowCount();
++    grid.add(l, 0, r);
++    grid.add(control, 1, r);
++  }
++
++  private CheckBox check(String key, boolean selected) {
++    CheckBox box = new CheckBox();
++    box.setSelected(selected);
++    box.selectedProperty().addListener((o, a, b) -> touch(key));
++    return box;
++  }
++
++  private ComboBox<String> combo(String key, List<String> items, int index) {
++    ComboBox<String> box = new ComboBox<>();
++    box.getItems().addAll(items);
++    box.getSelectionModel().select(Math.max(0, Math.min(index, items.size() - 1)));
++    box.valueProperty().addListener((o, a, b) -> touch(key));
++    return box;
++  }
++
++  private void touch(String key) {
++    if (!loading) {
++      dirty.add(key);
++    }
++  }
++
++  private Node displayPage() {
++    GridPane grid = grid();
++    boolean windowed = bool("windowed", false);
++    boolean fullscreen = bool("fullscreen", false);
++    int index = windowed && fullscreen ? 2 : windowed ? 3 : fullscreen ? 1 : 0;
++    presentation = combo("presentation", PRESENTATIONS, index);
++    row(grid, "Presentation", presentation, null);
++    maintas = check("maintas", bool("maintas", false));
++    row(grid, "Maintain aspect ratio", maintas, UPSCALE_HINT + ENABLE_UPSCALE_HINT);
++    vsync = check("vsync", bool("vsync", false));
++    row(grid, "Enable VSync", vsync, null);
++    adjmouse = check("adjmouse", bool("adjmouse", true));
++    row(grid, "Adjust mouse sensitivity", adjmouse, UPSCALE_HINT + ENABLE_UPSCALE_HINT);
++    lockCursor = check("devmode", !bool("devmode", false));
++    row(grid, "Lock cursor to window / screen", lockCursor, null);
++    return grid;
++  }
++
++  private Node advancedPage() {
++    GridPane grid = grid();
++    String current = raw("renderer") == null ? "auto" : raw("renderer").toLowerCase(Locale.ROOT);
++    List<String> renderers = new ArrayList<>(RENDERERS);
++    int index;
++    if (current.equals("direct3d9on12")) {
++      renderers.add("Direct3D 12 (9On12)");
++      index = 4;
++    } else if (current.equals("openglcore")) {
++      renderers.add("OpenGL Core");
++      index = 4;
++    } else if (current.startsWith("d")) {
++      index = 1;
++    } else if (current.startsWith("o")) {
++      index = 2;
++    } else if (current.startsWith("s") || current.startsWith("g")) {
++      index = 3;
++    } else {
++      index = 0;
++    }
++    renderer = combo("renderer", renderers, index);
++    row(grid, "Renderer", renderer, null);
++
++    List<String> shaders = new ArrayList<>(findShaders());
++    if (shaders.isEmpty()) {
++      shaders.addAll(BUILTIN_SHADERS);
++    }
++    String currentShader = raw("shader") == null ? "Bicubic" : raw("shader");
++    if (!shaders.contains(currentShader)) {
++      shaders.add(currentShader);
++    }
++    shader = combo("shader", shaders, shaders.indexOf(currentShader));
++    shader.setMaxWidth(340);
++    int filter = integer("d3d9_filter", 2);
++    d3d9Filter = combo("d3d9_filter", D3D9_FILTERS, filter >= 0 && filter <= 3 ? filter : 2);
++    shaderLabel = new Label();
++    HBox shaderBox = new HBox(shader, d3d9Filter);
++    Tooltip shaderTip = new Tooltip(SHADER_HINT + ENABLE_UPSCALE_HINT);
++    shaderLabel.setTooltip(shaderTip);
++    shader.setTooltip(new Tooltip(SHADER_HINT + ENABLE_UPSCALE_HINT));
++    d3d9Filter.setTooltip(new Tooltip(SHADER_HINT + ENABLE_UPSCALE_HINT));
++    int r = grid.getRowCount();
++    grid.add(shaderLabel, 0, r);
++    grid.add(shaderBox, 1, r);
++    updateShaderControls();
++    renderer.valueProperty().addListener((o, a, b) -> updateShaderControls());
++    // As in the tool: picking an OpenGL shader switches the renderer to OpenGL (unless it is OpenGL Core)
++    shader.valueProperty().addListener((o, a, b) -> {
++      if (!loading && !"OpenGL Core".equals(renderer.getValue())) {
++        renderer.getSelectionModel().select(2);
++      }
++    });
++
++    maxfps = integer("maxfps", -1);
++    maxfpsChk = check("maxfps", maxfps != 0);
++    row(grid, "Limit frame rate", maxfpsChk, null);
++    border = check("border", bool("border", true));
++    row(grid, "Show window borders in windowed mode", border, null);
++    boxing = check("boxing", bool("boxing", false));
++    row(grid, "Enable windowboxing / integer scaling", boxing, UPSCALE_HINT + ENABLE_UPSCALE_HINT);
++    savesettings = integer("savesettings", 1);
++    savesettingsChk = check("savesettings", savesettings != 0);
++    row(grid, "Remember window position and size", savesettingsChk, null);
++    return grid;
++  }
++
++  private void updateShaderControls() {
++    String value = renderer.getValue() == null ? "" : renderer.getValue();
++    boolean direct3d = value.contains("Direct3D");
++    shaderLabel.setText(direct3d ? "Direct3D shader" : "OpenGL shader");
++    shader.setVisible(!direct3d);
++    shader.setManaged(!direct3d);
++    d3d9Filter.setVisible(direct3d);
++    d3d9Filter.setManaged(direct3d);
++    shader.setDisable(value.contains("GDI"));
++    d3d9Filter.setDisable(value.contains("GDI"));
++  }
++
++  /** The tool lists Shaders\**\*.glsl relative to the game folder, with backslashes. */
++  private List<String> findShaders() {
++    Path shaders = folder.resolve("Shaders");
++    if (!Files.isDirectory(shaders)) {
++      return List.of();
++    }
++    try (Stream<Path> files = Files.walk(shaders)) {
++      return files.filter(f -> f.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".glsl"))
++          .map(f -> folder.relativize(f).toString().replace('/', '\\'))
++          .sorted()
++          .toList();
++    } catch (IOException e) {
++      return List.of();
++    }
++  }
++
++  private Node compatibilityPage() {
++    GridPane grid = grid();
++    int ticks = integer("maxgameticks", 0);
++    List<String> speeds = new ArrayList<>(GAME_SPEEDS);
++    int index = GAME_SPEED_VALUES.indexOf(ticks);
++    if (index < 0) {
++      speeds.add(String.valueOf(ticks));
++      index = speeds.size() - 1;
++    }
++    gameSpeed = combo("maxgameticks", speeds, index);
++    row(grid, "Limit game speed", gameSpeed, null);
++    noactivateapp = check("noactivateapp", bool("noactivateapp", false));
++    row(grid, "Fix broken Alt+Tab", noactivateapp, null);
++    resolutions = integer("resolutions", 0);
++    resolutionsChk = check("resolutions", resolutions == 2);
++    row(grid, "Unlock additional screen resolutions", resolutionsChk, null);
++    minfps = integer("minfps", 0);
++    minfpsChk = check("minfps", minfps != 0);
++    row(grid, "Force high FPS / Fix stuttering on Freesync/G-Sync", minfpsChk, null);
++    fixPerformance = check("singlecpu", !bool("singlecpu", true));
++    row(grid, "Fix bad performance and sound issues", fixPerformance, null);
++    nonexclusive = check("nonexclusive", bool("nonexclusive", true));
++    row(grid, "Fix invisible videos / UI elements", nonexclusive, null);
++    return grid;
++  }
++
++  private Node hotkeyPage() {
++    GridPane grid = grid();
++    hotkeyRow(grid, "Toggle windowed mode", "Alt +", "keytogglefullscreen", 0x0D);
++    hotkeyRow(grid, "Maximize window", "Alt +", "keytogglemaximize", 0x22);
++    hotkeyRow(grid, "Unlock cursor 1", "Ctrl +", "keyunlockcursor1", 0x09);
++    hotkeyRow(grid, "Unlock cursor 2", "R Alt +", "keyunlockcursor2", 0xA3);
++    hotkeyRow(grid, "Screenshot", "", "keyscreenshot", 0x2C);
++    Label hint = new Label("Click a field and press the key to use. Delete or Backspace clears it.");
++    hint.setStyle("-fx-opacity: 0.7;");
++    grid.add(hint, 0, grid.getRowCount(), 3, 1);
++    return grid;
++  }
++
++  private void hotkeyRow(GridPane grid, String label, String modifier, String key, int def) {
++    HotkeyField field = new HotkeyField(integer(key, def) & 0xFF, () -> touch(key));
++    hotkeys.put(key, field);
++    int r = grid.getRowCount();
++    grid.add(new Label(label), 0, r);
++    grid.add(new Label(modifier), 1, r);
++    grid.add(field.field, 2, r);
++  }
++
++  // ------------------------------------------------------------------ saving, as SaveSettings in the tool
++
++  private void save() {
++    Map<String, String> writes = new LinkedHashMap<>();
++    if (dirty.contains("presentation")) {
++      switch (presentation.getSelectionModel().getSelectedIndex()) {
++        case 0 -> writes.putAll(Map.of("windowed", "false", "fullscreen", "false", "toggle_borderless", "false", "toggle_upscaled", "false"));
++        case 1 -> writes.putAll(Map.of("windowed", "false", "fullscreen", "true", "toggle_borderless", "false", "toggle_upscaled", "true"));
++        case 2 -> writes.putAll(Map.of("windowed", "true", "fullscreen", "true", "toggle_borderless", "true", "toggle_upscaled", "false"));
++        case 3 -> writes.putAll(Map.of("windowed", "true", "fullscreen", "false"));
++        default -> { }
++      }
++    }
++    writeBool(writes, "maintas", maintas.isSelected());
++    writeBool(writes, "vsync", vsync.isSelected());
++    writeBool(writes, "adjmouse", adjmouse.isSelected());
++    if (dirty.contains("devmode")) {
++      writes.put("devmode", lockCursor.isSelected() ? "false" : "true");
++    }
++    if (dirty.contains("renderer")) {
++      String value = renderer.getValue();
++      writes.put("renderer", switch (renderer.getSelectionModel().getSelectedIndex()) {
++        case 1 -> "direct3d9";
++        case 2 -> "opengl";
++        case 3 -> "gdi";
++        case 4 -> "OpenGL Core".equals(value) ? "openglcore" : "direct3d9on12";
++        default -> "auto";
++      });
++    }
++    if (dirty.contains("shader")) {
++      writes.put("shader", shader.getValue());
++    }
++    if (dirty.contains("d3d9_filter")) {
++      writes.put("d3d9_filter", String.valueOf(d3d9Filter.getSelectionModel().getSelectedIndex()));
++    }
++    if (dirty.contains("maxfps")) {
++      writes.put("maxfps", String.valueOf(maxfpsChk.isSelected() ? (maxfps == 0 ? -1 : maxfps) : 0));
++    }
++    writeBool(writes, "boxing", boxing.isSelected());
++    writeBool(writes, "border", border.isSelected());
++    if (dirty.contains("savesettings")) {
++      writes.put("savesettings", String.valueOf(savesettingsChk.isSelected() ? (savesettings == 0 ? 1 : savesettings) : 0));
++      if (savesettings != 0 && !savesettingsChk.isSelected()) {
++        writes.putAll(Map.of("width", "0", "height", "0", "posX", "-32000", "posY", "-32000"));
++      }
++    }
++    hotkeys.forEach((key, field) -> {
++      if (dirty.contains(key)) {
++        writes.put(key, String.format("0x%02X", field.vk));
++      }
++    });
++    if (gameSpeed != null) {
++      if (dirty.contains("maxgameticks")) {
++        int index = gameSpeed.getSelectionModel().getSelectedIndex();
++        writes.put("maxgameticks", index < GAME_SPEED_VALUES.size()
++            ? String.valueOf(GAME_SPEED_VALUES.get(index)) : gameSpeed.getValue());
++      }
++      writeBool(writes, "noactivateapp", noactivateapp.isSelected());
++      if (dirty.contains("resolutions")) {
++        writes.put("resolutions", String.valueOf(resolutionsChk.isSelected() ? 2 : (resolutions != 2 ? resolutions : 0)));
++      }
++      if (dirty.contains("minfps")) {
++        writes.put("minfps", String.valueOf(minfpsChk.isSelected() ? (minfps == 0 ? -1 : minfps) : 0));
++      }
++      if (dirty.contains("singlecpu")) {
++        writes.put("singlecpu", fixPerformance.isSelected() ? "false" : "true");
++      }
++      writeBool(writes, "nonexclusive", nonexclusive.isSelected());
++    }
++
++    int changed = 0;
++    for (Map.Entry<String, String> write : writes.entrySet()) {
++      String old = raw(write.getKey());
++      if (old != null && sameValue(old, write.getValue())) {
++        continue;
++      }
++      if (ini.set(SECTION, write.getKey(), write.getValue())) {
++        changed++;
++      }
++    }
++    try {
++      if (changed > 0) {
++        ini.write(iniFile);
++      }
++      status.accept(changed == 0 ? "cnc-ddraw: nothing changed in " + iniFile
++          : "cnc-ddraw: saved " + changed + " setting" + (changed == 1 ? "" : "s") + " to " + iniFile);
++      stage.close();
++    } catch (IOException e) {
++      new Alert(Alert.AlertType.ERROR, "Cannot write " + iniFile + ": " + e.getMessage()).showAndWait();
++    }
++  }
++
++  private void writeBool(Map<String, String> writes, String key, boolean value) {
++    if (dirty.contains(key)) {
++      writes.put(key, value ? "true" : "false");
++    }
++  }
++
++  /** "true"/"yes"/"1", or 0x0D/13, count as the same value, so a no-op edit leaves the line alone. */
++  static boolean sameValue(String old, String value) {
++    String a = old.trim().toLowerCase(Locale.ROOT);
++    String b = value.trim().toLowerCase(Locale.ROOT);
++    if (a.equals(b)) {
++      return true;
++    }
++    Set<String> truthy = Set.of("true", "yes", "1");
++    Set<String> falsy = Set.of("false", "no", "0");
++    if ((truthy.contains(a) && truthy.contains(b)) || (falsy.contains(a) && falsy.contains(b))) {
++      return true;
++    }
++    try {
++      return Integer.decode(a).equals(Integer.decode(b));
++    } catch (NumberFormatException e) {
++      return false;
++    }
++  }
++
++  /**
++   * As "Restore default settings" in the tool, which deletes ddraw.ini so cnc-ddraw writes its defaults: here the
++   * release's ddraw.ini replaces it, and the old one is kept as ddraw.ini.bak.
++   */
++  private void restoreDefaults() {
++    Alert confirm = new Alert(Alert.AlertType.CONFIRMATION, "Restore default settings?\n\n"
++        + "ddraw.ini is replaced with cnc-ddraw's default one; the current file is kept as ddraw.ini.bak.",
++        ButtonType.YES, ButtonType.NO);
++    confirm.initOwner(stage);
++    if (confirm.showAndWait().orElse(ButtonType.NO) != ButtonType.YES) {
++      return;
++    }
++    try {
++      byte[] defaults = CncDdraw.defaultIni(cacheDir);
++      Files.copy(iniFile, folder.resolve("ddraw.ini.bak"), StandardCopyOption.REPLACE_EXISTING);
++      Files.write(iniFile, defaults);
++      status.accept("cnc-ddraw: restored the default ddraw.ini (old one in ddraw.ini.bak)");
++      rebuild();
++    } catch (IOException | RuntimeException e) {
++      new Alert(Alert.AlertType.ERROR, "Restoring the defaults failed: " + e.getMessage()).showAndWait();
++    } catch (InterruptedException e) {
++      Thread.currentThread().interrupt();
++    }
++  }
++
++  // ------------------------------------------------------------------ hotkeys (Windows virtual-key codes)
++
++  private static final class HotkeyField {
++    final TextField field = new TextField();
++    int vk;
++
++    HotkeyField(int vk, Runnable onChange) {
++      this.vk = vk;
++      field.setEditable(false);
++      field.setPrefColumnCount(10);
++      field.setText(VirtualKeys.name(vk));
++      field.setOnKeyPressed(e -> {
++        e.consume();
++        int code = e.getCode() == KeyCode.BACK_SPACE || e.getCode() == KeyCode.DELETE ? 0 : VirtualKeys.fromKeyCode(e.getCode());
++        if (code < 0) {
++          return;
++        }
++        this.vk = code;
++        field.setText(VirtualKeys.name(code));
++        onChange.run();
++      });
++    }
++  }
++}
+--- /dev/null
++++ b/src/main/java/com/faforever/client/modtest/VirtualKeys.java
+@@ -0,0 +1,93 @@
++package com.faforever.client.modtest;
++
++import javafx.scene.input.KeyCode;
++
++import java.util.HashMap;
++import java.util.Map;
++
++/** Windows virtual-key codes (as cnc-ddraw's ddraw.ini stores hotkeys) to and from JavaFX key codes and names. */
++final class VirtualKeys {
++
++  private static final Map<KeyCode, Integer> FROM_FX = new HashMap<>();
++  private static final Map<Integer, String> NAMES = new HashMap<>();
++
++  private VirtualKeys() {
++  }
++
++  private static void put(KeyCode code, int vk, String name) {
++    if (code != null) {
++      FROM_FX.put(code, vk);
++    }
++    NAMES.putIfAbsent(vk, name);
++  }
++
++  static {
++    put(KeyCode.BACK_SPACE, 0x08, "Backspace");
++    put(KeyCode.TAB, 0x09, "Tab");
++    put(KeyCode.ENTER, 0x0D, "Enter");
++    put(KeyCode.SHIFT, 0x10, "Shift");
++    put(KeyCode.CONTROL, 0x11, "Ctrl");
++    put(KeyCode.ALT, 0x12, "Alt");
++    put(KeyCode.PAUSE, 0x13, "Pause_");
++    put(KeyCode.CAPS, 0x14, "Caps Lock");
++    put(KeyCode.ESCAPE, 0x1B, "Esc");
++    put(KeyCode.SPACE, 0x20, "Space");
++    put(KeyCode.PAGE_UP, 0x21, "Page Up");
++    put(KeyCode.PAGE_DOWN, 0x22, "Page Down");
++    put(KeyCode.END, 0x23, "End");
++    put(KeyCode.HOME, 0x24, "Home");
++    put(KeyCode.LEFT, 0x25, "Left");
++    put(KeyCode.UP, 0x26, "Up");
++    put(KeyCode.RIGHT, 0x27, "Right");
++    put(KeyCode.DOWN, 0x28, "Down");
++    put(KeyCode.PRINTSCREEN, 0x2C, "PrtScn");
++    put(KeyCode.INSERT, 0x2D, "Insert");
++    put(KeyCode.DELETE, 0x2E, "Delete");
++    for (int i = 0; i <= 9; i++) {
++      put(KeyCode.valueOf("DIGIT" + i), 0x30 + i, String.valueOf(i));
++      put(KeyCode.valueOf("NUMPAD" + i), 0x60 + i, "Num " + i);
++    }
++    for (char c = 'A'; c <= 'Z'; c++) {
++      put(KeyCode.valueOf(String.valueOf(c)), c, String.valueOf(c));
++    }
++    put(KeyCode.MULTIPLY, 0x6A, "Num *");
++    put(KeyCode.ADD, 0x6B, "Num +");
++    put(KeyCode.SUBTRACT, 0x6D, "Num -");
++    put(KeyCode.DECIMAL, 0x6E, "Num Del");
++    put(KeyCode.DIVIDE, 0x6F, "Num /");
++    for (int i = 1; i <= 24; i++) {
++      put(KeyCode.valueOf("F" + i), 0x6F + i, "F" + i);
++    }
++    put(KeyCode.NUM_LOCK, 0x90, "Num Lock");
++    put(KeyCode.SCROLL_LOCK, 0x91, "Scroll Lock");
++    put(null, 0xA0, "Shift");
++    put(null, 0xA1, "Shift");
++    put(null, 0xA2, "Ctrl");
++    put(null, 0xA3, "R Ctrl");
++    put(null, 0xA4, "Alt");
++    put(null, 0xA5, "R Alt");
++    put(KeyCode.SEMICOLON, 0xBA, ";");
++    put(KeyCode.EQUALS, 0xBB, "=");
++    put(KeyCode.COMMA, 0xBC, ",");
++    put(KeyCode.MINUS, 0xBD, "-");
++    put(KeyCode.PERIOD, 0xBE, ".");
++    put(KeyCode.SLASH, 0xBF, "/");
++    put(KeyCode.BACK_QUOTE, 0xC0, "`");
++    put(KeyCode.OPEN_BRACKET, 0xDB, "[");
++    put(KeyCode.BACK_SLASH, 0xDC, "\\");
++    put(KeyCode.CLOSE_BRACKET, 0xDD, "]");
++    put(KeyCode.QUOTE, 0xDE, "'");
++  }
++
++  /** The virtual-key code for a JavaFX key, or -1 when it has none. */
++  static int fromKeyCode(KeyCode code) {
++    return FROM_FX.getOrDefault(code, -1);
++  }
++
++  static String name(int vk) {
++    if (vk == 0) {
++      return "";
++    }
++    return NAMES.getOrDefault(vk, String.format("0x%02X", vk));
++  }
++}
+--- /dev/null
++++ b/src/test/java/com/faforever/client/modtest/CncDdrawIniTest.java
+@@ -0,0 +1,97 @@
++package com.faforever.client.modtest;
++
++import org.junit.jupiter.api.Test;
++import org.junit.jupiter.api.io.TempDir;
++
++import java.nio.charset.StandardCharsets;
++import java.nio.file.Files;
++import java.nio.file.Path;
++
++import static org.junit.jupiter.api.Assertions.assertArrayEquals;
++import static org.junit.jupiter.api.Assertions.assertEquals;
++import static org.junit.jupiter.api.Assertions.assertFalse;
++import static org.junit.jupiter.api.Assertions.assertNull;
++import static org.junit.jupiter.api.Assertions.assertTrue;
++
++class CncDdrawIniTest {
++
++  private static final String SAMPLE = """
++      ; cnc-ddraw - https://github.com/FunkyFr3sh/cnc-ddraw\r
++      [ddraw]\r
++      ; Stretch to custom resolution, 0 = defaults to the size game requests\r
++      width=0\r
++      fullscreen=true\r
++      windowed = false\r
++      shader=Shaders\\interpolation\\catmull-rom-bilinear.glsl\r
++      \r
++      ; Total Annihilation\r
++      [TotalA]\r
++      singlecpu=false\r
++      """;
++
++  @Test
++  void unchangedFileIsByteIdentical(@TempDir Path dir) throws Exception {
++    Path file = dir.resolve("ddraw.ini");
++    byte[] original = (SAMPLE + "odd bytes: éÿ").getBytes(StandardCharsets.ISO_8859_1);
++    Files.write(file, original);
++
++    CncDdrawIni.read(file).write(file);
++
++    assertArrayEquals(original, Files.readAllBytes(file));
++  }
++
++  @Test
++  void editChangesOnlyThatLine() {
++    CncDdrawIni ini = CncDdrawIni.parse(SAMPLE);
++
++    assertTrue(ini.set("ddraw", "fullscreen", "false"));
++
++    assertEquals(SAMPLE.replace("fullscreen=true\r", "fullscreen=false\r"), ini.toString());
++  }
++
++  @Test
++  void keepsSpacingAroundValue() {
++    CncDdrawIni ini = CncDdrawIni.parse(SAMPLE);
++
++    ini.set("DDRAW", "Windowed", "true");
++
++    assertEquals(SAMPLE.replace("windowed = false\r", "windowed = true\r"), ini.toString());
++  }
++
++  @Test
++  void settingTheSameValueChangesNothing() {
++    CncDdrawIni ini = CncDdrawIni.parse(SAMPLE);
++
++    assertFalse(ini.set("ddraw", "width", "0"));
++    assertEquals(SAMPLE, ini.toString());
++  }
++
++  @Test
++  void readsSectionsSeparately() {
++    CncDdrawIni ini = CncDdrawIni.parse(SAMPLE);
++
++    assertEquals("Shaders\\interpolation\\catmull-rom-bilinear.glsl", ini.get("ddraw", "shader"));
++    assertEquals("false", ini.get("TotalA", "singlecpu"));
++    assertNull(ini.get("ddraw", "singlecpu"));
++    assertTrue(ini.hasSection("totala"));
++  }
++
++  @Test
++  void newKeyGoesAfterLastKeyOfSectionWithFileLineEndings() {
++    CncDdrawIni ini = CncDdrawIni.parse(SAMPLE);
++
++    ini.set("ddraw", "vsync", "true");
++
++    assertEquals(SAMPLE.replace("catmull-rom-bilinear.glsl\r\n", "catmull-rom-bilinear.glsl\r\nvsync=true\r\n"),
++        ini.toString());
++    assertNull(ini.get("TotalA", "vsync"));
++  }
++
++  @Test
++  void sameValueTreatsBooleansAndHexAlike() {
++    assertTrue(CncDdrawSettingsWindow.sameValue("0x0D", "13"));
++    assertTrue(CncDdrawSettingsWindow.sameValue("yes", "true"));
++    assertTrue(CncDdrawSettingsWindow.sameValue("FALSE", "false"));
++    assertFalse(CncDdrawSettingsWindow.sameValue("opengl", "auto"));
++  }
++}

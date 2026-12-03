@@ -1,0 +1,28 @@
+--- a/packaging/macos/make-app.sh
++++ b/packaging/macos/make-app.sh
+@@ -223,6 +223,25 @@
+ JAVA="$RES/jre/Contents/Home/bin/java"
+ WINE_APP="$(ls -d "$RES"/wine/*.app 2>/dev/null | head -1)"
+ WINE="$WINE_APP/Contents/Resources/wine/bin/wine"
++# ~/.taforever/wine-default.conf (optional): TAF_WINE=/path/to/wine and WINEPREFIX=/path/to/prefix make another wine
++# the default; values already set in the environment win. Delete the file to go back to the bundled wine.
++WINE_DEFAULT_CONF="$HOME/.taforever/wine-default.conf"
++if [ -f "$WINE_DEFAULT_CONF" ]; then
++  while IFS='=' read -r key value; do
++    value="${value/#\~/$HOME}"
++    case "$key" in
++      TAF_WINE) [ -z "$TAF_WINE" ] && TAF_WINE="$value" ;;
++      WINEPREFIX) [ -z "$WINEPREFIX" ] && export WINEPREFIX="$value" ;;
++      DXMT_*) [ -z "${!key}" ] && export "$key=$value" ;;
++    esac
++  done < <(grep -E '^(TAF_WINE|WINEPREFIX|DXMT_[A-Z_]+)=' "$WINE_DEFAULT_CONF")
++  echo "--- $WINE_DEFAULT_CONF: TAF_WINE=$TAF_WINE WINEPREFIX=$WINEPREFIX"
++fi
++# TAF_WINE: use another wine (e.g. a different Gcenx wine-staging) instead of the bundled one, for testing
++if [ -n "$TAF_WINE" ] && [ -x "$TAF_WINE" ]; then
++  echo "--- TAF_WINE: using $TAF_WINE instead of the bundled wine"
++  WINE="$TAF_WINE"
++fi
+ 
+ # The bundled wine is x86_64 and needs Rosetta 2
+ if ! /usr/bin/arch -x86_64 /usr/bin/true 2>/dev/null; then

@@ -1,0 +1,79 @@
+--- a/src/main/java/com/faforever/client/fa/WineLaunchSettings.java
++++ b/src/main/java/com/faforever/client/fa/WineLaunchSettings.java
+@@ -66,7 +66,7 @@
+     }
+   }
+ 
+-  /** The environment variables these settings stand for, in a stable order. Metal and AVX only apply on macOS. */
++  /** The environment variables these settings stand for, in a stable order. Metal only applies on macOS. */
+   public Map<String, String> environment(boolean mac) {
+     Map<String, String> env = new LinkedHashMap<>();
+     switch (sync) {
+@@ -77,9 +77,8 @@
+     if (mac && metalHud) {
+       env.put("MTL_HUD_ENABLED", "1");
+     }
+-    if (mac && advertiseAvx) {
+-      env.put("ROSETTA_ADVERTISE_AVX", "1");
+-    }
++    // advertiseAvx is kept in the file but never applied: with ROSETTA_ADVERTISE_AVX=1 the bundled wine's Mac driver
++    // fails to start ("Failed to start Cocoa app main loop") and TotalA.exe crashes at start-up.
+     return env;
+   }
+ }
+--- a/src/main/java/com/faforever/client/modtest/WineSettingsWindow.java
++++ b/src/main/java/com/faforever/client/modtest/WineSettingsWindow.java
+@@ -85,7 +85,6 @@
+   private CheckBox verticalSync;
+   private ComboBox<Choice> sync;
+   private CheckBox metalHud;
+-  private CheckBox avx;
+ 
+   // what was read, to write only real changes
+   String loadedVersion;
+@@ -190,10 +189,6 @@
+         new Choice("MSYNC", "MSync")), launch.sync().name());
+     row(wine, "Enhanced sync", sync, "Faster thread synchronisation (WINEESYNC / WINEMSYNC). Applies from the next "
+         + "launch; turn it off again if the game hangs or stutters.");
+-    if (mac) {
+-      avx = check("avx", launch.advertiseAvx());
+-      row(wine, "Advertise AVX to Rosetta", avx, "ROSETTA_ADVERTISE_AVX. Not needed for TA.");
+-    }
+ 
+     // --- Graphics (Rum: "Graphics" section)
+     GridPane graphics = grid();
+@@ -224,7 +219,8 @@
+       row(graphics, "Allow vertical sync", verticalSync, "Mac Driver AllowVerticalSync.");
+     }
+     Label notOffered = new Label("Not offered here: DXVK, DXMT, D3DMetal and DXR translate Direct3D 9-12; "
+-        + "TA draws with DirectDraw (through cnc-ddraw), and the bundled wine has none of them.");
++        + "TA draws with DirectDraw (through cnc-ddraw), and the bundled wine has none of them. "
++        + (mac ? "Advertise AVX to Rosetta is left out too: with it, wine's Mac driver fails to start and TA crashes." : ""));
+     notOffered.setWrapText(true);
+     notOffered.setStyle("-fx-opacity: 0.7;");
+ 
+@@ -358,11 +354,11 @@
+     if (version != null && version.equalsIgnoreCase(loadedVersion)) {
+       version = null;
+     }
+-    boolean launchChanged = dirty.contains("sync") || dirty.contains("metalHud") || dirty.contains("avx");
++    boolean launchChanged = dirty.contains("sync") || dirty.contains("metalHud");
+     WineLaunchSettings launch = new WineLaunchSettings(
+         WineLaunchSettings.Sync.valueOf(sync.getValue().value()),
+         metalHud != null ? metalHud.isSelected() : WineLaunchSettings.load().metalHud(),
+-        avx != null ? avx.isSelected() : WineLaunchSettings.load().advertiseAvx());
++        false);
+     String newVersion = version;
+     stage.getScene().getRoot().setDisable(true);
+     Thread thread = new Thread(() -> {
+--- a/src/test/java/com/faforever/client/fa/WineSettingsParsingTest.java
++++ b/src/test/java/com/faforever/client/fa/WineSettingsParsingTest.java
+@@ -80,5 +80,8 @@
+     assertEquals(settings, WineLaunchSettings.load(file));
+     assertEquals(Map.of("WINEMSYNC", "1", "MTL_HUD_ENABLED", "1"), settings.environment(true));
+     assertEquals(Map.of("WINEMSYNC", "1"), settings.environment(false));
++
++    // ROSETTA_ADVERTISE_AVX crashes TA under the bundled wine, so an old "advertiseAvx=true" is never applied
++    assertEquals(Map.of(), new WineLaunchSettings(WineLaunchSettings.Sync.NONE, false, true).environment(true));
+   }
+ }

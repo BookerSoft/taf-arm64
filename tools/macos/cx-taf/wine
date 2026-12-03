@@ -1,0 +1,19 @@
+#!/bin/bash
+# TA Forever -> CrossOver 26.3's wine in the bottle TAF-DXMT-test (DXMT on). Used as TAF_WINE in ~/.taforever/wine-default.conf.
+# Diagnostics: each run logs wine errors and exceptions to ~/.taforever/logs/crossover/<time>-<pid>.log
+# Logging is off by default (it slows everything down a lot): set CX_TAF_LOG=1, or create TRACE-NEXT for one deep run.
+BOTTLE="${CX_TAF_BOTTLE:-TAF-DXMT-test}"
+if [ "${CX_TAF_LOG:-0}" != 0 ] || { [ -f "$HOME/.taforever/logs/crossover/TRACE-NEXT" ] && [ "${1##*[/\\]}" = "talauncher.exe" ]; }; then
+  LOGDIR="$HOME/.taforever/logs/crossover"
+  mkdir -p "$LOGDIR"
+  export WINEDEBUG="err+all,warn+seh,fixme-all"
+  # One-run deep trace: create ~/.taforever/logs/crossover/TRACE-NEXT; the next game launch (talauncher, which starts
+  # TotalA.exe) runs with it and the marker is removed.
+  if [ -f "$LOGDIR/TRACE-NEXT" ] && [ "${1##*[/\\]}" = "talauncher.exe" ]; then
+    rm -f "$LOGDIR/TRACE-NEXT"
+    export WINEDEBUG="err+all,+seh,+loaddll,fixme-all"
+  fi
+  exec /Applications/CrossOver.app/Contents/SharedSupport/CrossOver/bin/wine --bottle "$BOTTLE" \
+    --cx-log "$LOGDIR/$(date +%H%M%S)-$$-${1##*[/\\]}.log" "$@"
+fi
+exec /Applications/CrossOver.app/Contents/SharedSupport/CrossOver/bin/wine --bottle "$BOTTLE" "$@"

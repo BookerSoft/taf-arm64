@@ -957,7 +957,7 @@ public class CreateGameController implements Controller<Pane> {
       setFilteredMapBeansPredicate(mapSearchTextField.getText());
 
       Path installedExePath = preferencesService.getTotalAnnihilation(modTechnical).getInstalledExePath();
-      if (items.isEmpty() && installedExePath != null && Files.isExecutable(installedExePath)
+      if (items.isEmpty() && PreferencesService.isRunnableExe(installedExePath)
           && !isLibraryPlaceholder(featuredModListView.getSelectionModel().getSelectedItem())) {
         mapListView.setItems(mapService.getOfficialMaps());
       } else {
@@ -1365,7 +1365,7 @@ public class CreateGameController implements Controller<Pane> {
     setAvailableMapPools(featuredMod.getTechnicalName());
     setAvailableMaps(featuredMod.getTechnicalName());
     Path installedExePath = preferencesService.getTotalAnnihilation(featuredMod.getTechnicalName()).getInstalledExePath();
-    installGameButton.setStyle(installedExePath == null || !Files.isExecutable(installedExePath)
+    installGameButton.setStyle(!PreferencesService.isRunnableExe(installedExePath)
         ? "-fx-background-color: -fx-accent"
         : "-fx-background-color: -fx-background");
     installGameButton.setText(i18n.get("game.create.download", featuredMod.getDisplayName()));

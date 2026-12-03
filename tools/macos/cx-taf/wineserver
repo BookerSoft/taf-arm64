@@ -1,0 +1,4 @@
+#!/bin/bash
+# wineserver for the same bottle (the client runs "wineserver -k" next to the wine it uses)
+export WINEPREFIX="$HOME/Library/Application Support/CrossOver/Bottles/${CX_TAF_BOTTLE:-TAF-DXMT-test}"
+exec /Applications/CrossOver.app/Contents/SharedSupport/CrossOver/bin/wineserver "$@"

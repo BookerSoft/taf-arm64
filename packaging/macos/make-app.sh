@@ -2,12 +2,14 @@
 # Builds a self-contained "TA Forever.app" for Apple Silicon (arm64) Macs:
 #   - the TAF client built with -PjavafxPlatform=mac-aarch64 (JavaFX arm64 natives)
 #   - an arm64 Temurin JRE (from the Adoptium API, SHA-256 checked)
-#   - the latest Gcenx wine-staging build (github.com/Gcenx/macOS_Wine_builds, digest checked when GitHub
-#     publishes one). Wine runs the Windows helpers (faf-uid.exe, gpgnet4ta.exe, maptool.exe, talauncher.exe)
-#     and TotalA.exe. Gcenx wine is x86_64, so it runs under Rosetta 2.
+#   - wine, which runs the Windows helpers (faf-uid.exe, gpgnet4ta.exe, maptool.exe, talauncher.exe) and
+#     TotalA.exe, x86_64 under Rosetta 2. Default (--wine cx): the FOSS CrossOver wine with DXMT built by
+#     tools/build-cx-wine.sh (its install dir: --cx-wine-dir), so cnc-ddraw's Direct3D 11 renderer reaches Metal.
+#     --wine gcenx: the latest Gcenx wine-staging build (github.com/Gcenx/macOS_Wine_builds) instead.
 #
 # Usage (from the repository root, on macOS):
 #   packaging/macos/make-app.sh [--version 2026.12.1] [--jre 21] [--out build/macos] [--skip-build]
+#                               [--wine cx|gcenx] [--cx-wine-dir /Volumes/untitled/wine-build/install]
 #
 # Building needs a JDK 19 or 20 (the Gradle 8.3 wrapper does not run on 21+). Set BUILD_JAVA_HOME, or the
 # script asks /usr/libexec/java_home for 20, then 19. The bundled runtime (--jre) can be newer; default 21 LTS.
@@ -18,6 +20,8 @@ VERSION="unspecified"
 JRE_FEATURE="21"
 OUT="build/macos"
 SKIP_BUILD=false
+WINE_KIND="cx"
+CX_WINE_DIR="/Volumes/untitled/wine-build/install"
 APP_NAME="TA Forever"
 BUNDLE_ID="com.taforever.client"
 
@@ -27,6 +31,8 @@ while [ $# -gt 0 ]; do
     --jre) JRE_FEATURE="$2"; shift 2 ;;
     --out) OUT="$2"; shift 2 ;;
     --skip-build) SKIP_BUILD=true; shift ;;
+    --wine) WINE_KIND="$2"; shift 2 ;;
+    --cx-wine-dir) CX_WINE_DIR="$2"; shift 2 ;;
     -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
@@ -100,6 +106,15 @@ check_sha256 "$WORK/jre-$JRE_NAME.tar.gz" "$JRE_SHA"
 echo "    $JRE_NAME"
 
 # ---------------------------------------------------------------- 3. wine
+if [ "$WINE_KIND" = cx ]; then
+  echo "==> CrossOver (FOSS) wine + DXMT from $CX_WINE_DIR"
+  [ -x "$CX_WINE_DIR/bin/wine" ] || { echo "No wine build at $CX_WINE_DIR (run tools/build-cx-wine.sh, or use --wine gcenx)." >&2; exit 1; }
+  grep -q -a macdrv_functions "$CX_WINE_DIR/lib/wine/x86_64-unix/winemac.so" \
+    || { echo "$CX_WINE_DIR's winemac.so lacks macdrv_functions (DXMT could not present)." >&2; exit 1; }
+  [ -f "$CX_WINE_DIR/lib/wine/i386-windows/winemetal.dll" ] || { echo "No DXMT in $CX_WINE_DIR." >&2; exit 1; }
+  WINE_TAG="crossover-sources-26.3.0 ($("$CX_WINE_DIR/bin/wine" --version 2>/dev/null)) + DXMT v0.80"
+  echo "    $WINE_TAG"
+else
 echo "==> Latest Gcenx wine-staging"
 curl_gh "https://api.github.com/repos/Gcenx/macOS_Wine_builds/releases/latest" -o "$WORK/wine.json"
 WINE_FILTER="(j.assets.filter(function(a){return /^wine-staging-.*-(osx64|macos-x64)\\.tar\\.xz\$/.test(a.name)})[0] || {})"
@@ -116,6 +131,34 @@ case "$WINE_DIGEST" in
   *) echo "    (GitHub published no digest for $WINE_ASSET; size $(stat -f %z "$WORK/$WINE_ASSET") bytes)" ;;
 esac
 echo "    $WINE_TAG / $WINE_ASSET"
+fi
+
+# ---------------------------------------------------------------- 3b. winetricks (+ cabextract)
+# winetricks sets up the wine prefix (DirectPlay) on first run and from the client's Mod Test > Set up Wine.
+# Pinned to a tagged release; the tarball's checksum is checked so a changed download is refused.
+WINETRICKS_TAG="20260125"
+WINETRICKS_SHA256="2890bd9fbbade4638e58b4999a237273192df03b58516ae7b8771e09c22d2f56"
+echo "==> winetricks $WINETRICKS_TAG"
+if [ ! -f "$WORK/winetricks-$WINETRICKS_TAG.tar.gz" ]; then
+  curl -fL --retry 3 -o "$WORK/winetricks-$WINETRICKS_TAG.tar.gz" \
+    "https://github.com/Winetricks/winetricks/archive/refs/tags/$WINETRICKS_TAG.tar.gz"
+fi
+check_sha256 "$WORK/winetricks-$WINETRICKS_TAG.tar.gz" "$WINETRICKS_SHA256"
+# directplay (and other verbs) unpack .cab files with cabextract. Use the build machine's (e.g. Homebrew's), as long as
+# it only links system libraries, so the app does not need Homebrew.
+CABEXTRACT="$(command -v cabextract || true)"
+if [ -n "$CABEXTRACT" ]; then
+  CABEXTRACT="$(cd "$(dirname "$CABEXTRACT")" && pwd -P)/$(basename "$CABEXTRACT")"
+  CABEXTRACT="$(readlink -f "$CABEXTRACT" 2>/dev/null || echo "$CABEXTRACT")"
+  if otool -L "$CABEXTRACT" | tail -n +2 | grep -v -q -E '^\s*/usr/lib/|^\s*/System/'; then
+    echo "    ($CABEXTRACT links non-system libraries; not bundling it)"
+    CABEXTRACT=""
+  else
+    echo "    cabextract: $CABEXTRACT ($("$CABEXTRACT" --version 2>/dev/null | head -1))"
+  fi
+else
+  echo "    (no cabextract on this machine: brew install cabextract; the app then needs one at run time)"
+fi
 
 # ---------------------------------------------------------------- 4. assemble
 echo "==> Assembling $APP"
@@ -134,10 +177,57 @@ done
 tar -xzf "$WORK/jre-$JRE_NAME.tar.gz" -C "$RES/jre" --strip-components 1
 [ -x "$RES/jre/Contents/Home/bin/java" ] || { echo "Unexpected JRE layout." >&2; exit 1; }
 
-tar -xJf "$WORK/$WINE_ASSET" -C "$RES/wine"
+if [ "$WINE_KIND" = cx ]; then
+  # Same layout as the Gcenx app bundle, so the launcher finds <x>.app/Contents/Resources/wine/bin/wine
+  CXW="$RES/wine/Wine CX.app/Contents/Resources/wine"
+  mkdir -p "$CXW"
+  ditto "$CX_WINE_DIR" "$CXW"
+  rm -rf "$CXW/include" "$CXW/share/man" "$CXW/lib/wine/"*"/"*.a 2>/dev/null || true
+  # The build has -g debug info: strip it from the PE DLLs and unix libraries (several hundred MB)
+  find "$CXW/lib/wine/i386-windows" -type f \( -name '*.dll' -o -name '*.exe' -o -name '*.drv' -o -name '*.sys' \) \
+    -exec i686-w64-mingw32-strip --strip-debug {} + 2>/dev/null || true
+  find "$CXW/lib/wine/x86_64-windows" -type f \( -name '*.dll' -o -name '*.exe' -o -name '*.drv' -o -name '*.sys' \) \
+    -exec x86_64-w64-mingw32-strip --strip-debug {} + 2>/dev/null || true
+  find "$CXW/lib" "$CXW/bin" -type f \( -name '*.so' -o -name '*.dylib' -o -perm -u+x \) -exec strip -S {} + 2>/dev/null || true
+  touch "$RES/wine/CX"
+  cat > "$RES/wine/Wine CX.app/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>com.taforever.wine-cx</string>
+<key>CFBundleName</key><string>Wine CX</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>26.3.0</string>
+</dict></plist>
+PLIST
+  cp "$REPO/../tools/build-cx-wine.sh" "$RES/wine/" 2>/dev/null || true
+  cat > "$RES/wine/README.txt" <<README
+TA Forever's wine: CodeWeavers' FOSS CrossOver wine, source crossover-sources-26.3.0.tar.gz
+(https://media.codeweavers.com/pub/crossover/source/), LGPL-2.1-or-later (see Wine CX.app/Contents/Resources/wine/share/wine
+and https://www.winehq.org/license), built x86_64 (Rosetta 2) wow64 by build-cx-wine.sh in this folder,
+with FreeType (FTL/GPL-2) from the same sources, and DXMT v0.80 (zlib licence, https://github.com/3Shain/dxmt)
+added as builtin d3d11/dxgi/d3d10core/winemetal so Direct3D 11 runs on Metal.
+README
+else
+  tar -xJf "$WORK/$WINE_ASSET" -C "$RES/wine"
+fi
 WINE_APP="$(cd "$RES/wine" && ls -d *.app | head -1)"
-[ -x "$RES/wine/$WINE_APP/Contents/Resources/wine/bin/wine" ] || { echo "Unexpected wine layout in $WINE_ASSET." >&2; exit 1; }
-echo "$WINE_TAG $WINE_ASSET" > "$RES/wine/VERSION"
+[ -x "$RES/wine/$WINE_APP/Contents/Resources/wine/bin/wine" ] || { echo "Unexpected wine layout in $RES/wine." >&2; exit 1; }
+echo "$WINE_TAG ${WINE_ASSET:-}" > "$RES/wine/VERSION"
+
+mkdir -p "$RES/winetricks"
+tar -xzf "$WORK/winetricks-$WINETRICKS_TAG.tar.gz" -C "$RES/winetricks" --strip-components 2 \
+  "winetricks-$WINETRICKS_TAG/src/winetricks"
+tar -xzf "$WORK/winetricks-$WINETRICKS_TAG.tar.gz" -O "winetricks-$WINETRICKS_TAG/COPYING" > "$RES/winetricks/COPYING.winetricks"
+chmod +x "$RES/winetricks/winetricks"
+if [ -n "$CABEXTRACT" ]; then
+  cp "$CABEXTRACT" "$RES/winetricks/cabextract"
+  chmod +x "$RES/winetricks/cabextract"
+fi
+cat > "$RES/winetricks/README.txt" <<README
+winetricks $WINETRICKS_TAG (LGPL-2.1+, https://github.com/Winetricks/winetricks, see COPYING.winetricks)
+cabextract $( [ -n "$CABEXTRACT" ] && "$CABEXTRACT" --version 2>/dev/null | head -1 ) (GPL-3.0+, source: https://www.cabextract.org.uk/)
+README
 
 # icon
 ICONSET="$WORK/taf.iconset"
@@ -182,15 +272,76 @@ echo "=== $(date) starting $CONTENTS"
 JAVA="$RES/jre/Contents/Home/bin/java"
 WINE_APP="$(ls -d "$RES"/wine/*.app 2>/dev/null | head -1)"
 WINE="$WINE_APP/Contents/Resources/wine/bin/wine"
+# ~/.taforever/wine-default.conf (optional): TAF_WINE=/path/to/wine and WINEPREFIX=/path/to/prefix make another wine
+# the default; values already set in the environment win. Delete the file to go back to the bundled wine.
+WINE_DEFAULT_CONF="$HOME/.taforever/wine-default.conf"
+if [ -f "$WINE_DEFAULT_CONF" ]; then
+  while IFS='=' read -r key value; do
+    value="${value/#\~/$HOME}"
+    case "$key" in
+      TAF_WINE) [ -z "$TAF_WINE" ] && TAF_WINE="$value" ;;
+      WINEPREFIX) [ -z "$WINEPREFIX" ] && export WINEPREFIX="$value" ;;
+      DXMT_*) [ -z "${!key}" ] && export "$key=$value" ;;
+    esac
+  done < <(grep -E '^(TAF_WINE|WINEPREFIX|DXMT_[A-Z_]+)=' "$WINE_DEFAULT_CONF")
+  echo "--- $WINE_DEFAULT_CONF: TAF_WINE=$TAF_WINE WINEPREFIX=$WINEPREFIX"
+fi
+# TAF_WINE: use another wine (e.g. a different Gcenx wine-staging) instead of the bundled one, for testing
+if [ -n "$TAF_WINE" ] && [ -x "$TAF_WINE" ]; then
+  echo "--- TAF_WINE: using $TAF_WINE instead of the bundled wine"
+  WINE="$TAF_WINE"
+fi
+
+# The bundled CrossOver wine (+DXMT): its own FreeType, AVX advertised to Rosetta as CrossOver does, and its own prefix
+# (~/.wine-taf was made by the newer Gcenx wine)
+CX_DEFAULT_PREFIX=""
+if [ -f "$RES/wine/CX" ] && [ "$WINE" = "$WINE_APP/Contents/Resources/wine/bin/wine" ]; then
+  export DYLD_FALLBACK_LIBRARY_PATH="$WINE_APP/Contents/Resources/wine/lib${DYLD_FALLBACK_LIBRARY_PATH:+:$DYLD_FALLBACK_LIBRARY_PATH}:/usr/lib"
+  if [ "${ROSETTA_ADVERTISE_AVX-unset}" = unset ]; then export ROSETTA_ADVERTISE_AVX=1
+  elif [ -z "$ROSETTA_ADVERTISE_AVX" ] || [ "$ROSETTA_ADVERTISE_AVX" = 0 ]; then unset ROSETTA_ADVERTISE_AVX; fi
+  CX_DEFAULT_PREFIX="$HOME/.wine-taf-cx"
+fi
 
 # The bundled wine is x86_64 and needs Rosetta 2
 if ! /usr/bin/arch -x86_64 /usr/bin/true 2>/dev/null; then
   /usr/bin/osascript -e 'display dialog "TA Forever needs Rosetta 2 to run the game through wine.\n\nInstall it in Terminal with:\nsoftwareupdate --install-rosetta" buttons {"OK"} with icon caution with title "TA Forever"' >/dev/null
 fi
 
-export WINEPREFIX="${WINEPREFIX:-$HOME/.wine-taf}"
+export WINEPREFIX="${WINEPREFIX:-${CX_DEFAULT_PREFIX:-$HOME/.wine-taf}}"
 # Wine noise off unless asked for
 export WINEDEBUG="${WINEDEBUG:--all}"
+
+# A new prefix: create it without wine's Mono/Gecko installer prompts (they wait on a dialog; TA needs neither)
+if [ ! -f "$WINEPREFIX/system.reg" ]; then
+  echo "--- creating wine prefix $WINEPREFIX"
+  WINEDLLOVERRIDES="mscoree,mshtml=" "$WINE" wineboot -u || echo "--- wineboot failed (exit $?)"
+  "$(dirname "$WINE")/wineserver" -w 2>/dev/null || true
+fi
+
+# DirectPlay: Total Annihilation hosts and joins through DirectPlay, and wine's builtin dplayx cannot start the game
+# from the lobby. Install Microsoft's DirectPlay DLLs into the prefix once (winetricks directplay, as on Linux).
+# Wine's builtin DLLs carry "Wine builtin DLL" at offset 0x40 of their DOS stub; the native one does not.
+DPLAYX="$WINEPREFIX/drive_c/windows/syswow64/dplayx.dll"
+if [ ! -f "$DPLAYX" ] || [ "$(dd if="$DPLAYX" bs=1 skip=64 count=16 2>/dev/null)" = "Wine builtin DLL" ]; then
+  WINETRICKS="$RES/winetricks/winetricks"
+  [ -x "$WINETRICKS" ] || WINETRICKS="$(command -v winetricks || ls /opt/homebrew/bin/winetricks /usr/local/bin/winetricks 2>/dev/null | head -1)"
+  if [ -n "$WINETRICKS" ]; then
+    echo "--- installing DirectPlay into $WINEPREFIX with $WINETRICKS"
+    PATH="$RES/winetricks:$(dirname "$WINE"):/opt/homebrew/bin:/usr/local/bin:$PATH" WINE="$WINE" WINESERVER="$(dirname "$WINE")/wineserver" \
+      "$WINETRICKS" -q directplay || echo "--- winetricks directplay failed (exit $?)"
+  else
+    echo "--- DirectPlay is not installed in $WINEPREFIX and winetricks was not found (brew install winetricks cabextract)"
+    /usr/bin/osascript -e 'display dialog "TA Forever needs Microsoft DirectPlay in its wine prefix to host and join games.\n\nInstall winetricks in Terminal with:\nbrew install winetricks cabextract\n\nthen start TA Forever again." buttons {"OK"} with icon caution with title "TA Forever"' >/dev/null &
+  fi
+fi
+
+# cnc-ddraw: the ddraw.dll in each game folder only loads under wine when ddraw is overridden to native. Scope it
+# to TotalA.exe so other programs keep wine's builtin ddraw.
+if ! grep -A3 -F '[Software\\Wine\\AppDefaults\\TotalA.exe\\DllOverrides]' "$WINEPREFIX/user.reg" 2>/dev/null | grep -q '"ddraw"="native'; then
+  echo "--- setting ddraw=native,builtin for TotalA.exe in $WINEPREFIX"
+  "$WINE" reg add 'HKCU\Software\Wine\AppDefaults\TotalA.exe\DllOverrides' /v ddraw /t REG_SZ /d native,builtin /f >/dev/null 2>&1 \
+    || echo "--- could not set the ddraw override"
+fi
 
 # The client resolves lib/ and natives/ relative to the working directory
 cd "$RES/app" || exit 1
@@ -202,6 +353,7 @@ exec "$JAVA" \
   -Dprism.dirtyopts=false -Dprism.forceGPU=true \
   -Djava.library.path=. \
   "-Dtaf.wineCommand=$WINE" \
+  "-Dtaf.winetricks=$RES/winetricks/winetricks" \
   -cp "lib/*" com.faforever.client.Main "$@"
 LAUNCHER
 chmod +x "$CONTENTS/MacOS/taf-client"
@@ -212,5 +364,6 @@ codesign --force --deep --sign - "$APP" >/dev/null 2>&1 || echo "    (ad-hoc cod
 
 echo "==> Done: $APP ($(du -sh "$APP" | cut -f1))"
 echo "    JRE:  $JRE_NAME"
+echo "    winetricks: $WINETRICKS_TAG$( [ -n "$CABEXTRACT" ] && echo ", cabextract bundled" )"
 echo "    Wine: $WINE_TAG ($WINE_APP), prefix defaults to ~/.wine-taf"
 echo "    Logs: ~/Library/Logs/TAForever/launcher.log and ~/.taforever/logs/client.log"

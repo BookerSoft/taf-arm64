@@ -138,6 +138,7 @@ public class MainController implements Controller<Node> {
   public ToggleButton leaderboardsButton;
   public ToggleButton tournamentsButton;
   public ToggleButton tadaButton;
+  public ToggleButton modTestButton;
   public ToggleButton wagerButton;
   public StackPane contentWrapperPane;
   public ToggleGroup mainNavigation;
@@ -210,6 +211,7 @@ public class MainController implements Controller<Node> {
     tournamentsButton.setUserData(NavigationItem.TOURNAMENTS);
     tutorialsButton.setUserData(NavigationItem.TUTORIALS);
     tadaButton.setUserData(NavigationItem.TADA);
+    modTestButton.setUserData(NavigationItem.MOD_TEST);
     wagerButton.setUserData(NavigationItem.WAGER);
     eventBus.register(this);
 

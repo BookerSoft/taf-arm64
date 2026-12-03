@@ -1,0 +1,510 @@
+--- a/packaging/macos/make-app.sh
++++ b/packaging/macos/make-app.sh
+@@ -116,6 +116,33 @@
+   *) echo "    (GitHub published no digest for $WINE_ASSET; size $(stat -f %z "$WORK/$WINE_ASSET") bytes)" ;;
+ esac
+ echo "    $WINE_TAG / $WINE_ASSET"
++
++# ---------------------------------------------------------------- 3b. winetricks (+ cabextract)
++# winetricks sets up the wine prefix (DirectPlay) on first run and from the client's Mod Test > Set up Wine.
++# Pinned to a tagged release; the tarball's checksum is checked so a changed download is refused.
++WINETRICKS_TAG="20260125"
++WINETRICKS_SHA256="2890bd9fbbade4638e58b4999a237273192df03b58516ae7b8771e09c22d2f56"
++echo "==> winetricks $WINETRICKS_TAG"
++if [ ! -f "$WORK/winetricks-$WINETRICKS_TAG.tar.gz" ]; then
++  curl -fL --retry 3 -o "$WORK/winetricks-$WINETRICKS_TAG.tar.gz" \
++    "https://github.com/Winetricks/winetricks/archive/refs/tags/$WINETRICKS_TAG.tar.gz"
++fi
++check_sha256 "$WORK/winetricks-$WINETRICKS_TAG.tar.gz" "$WINETRICKS_SHA256"
++# directplay (and other verbs) unpack .cab files with cabextract. Use the build machine's (e.g. Homebrew's), as long as
++# it only links system libraries, so the app does not need Homebrew.
++CABEXTRACT="$(command -v cabextract || true)"
++if [ -n "$CABEXTRACT" ]; then
++  CABEXTRACT="$(cd "$(dirname "$CABEXTRACT")" && pwd -P)/$(basename "$CABEXTRACT")"
++  CABEXTRACT="$(readlink -f "$CABEXTRACT" 2>/dev/null || echo "$CABEXTRACT")"
++  if otool -L "$CABEXTRACT" | tail -n +2 | grep -v -q -E '^\s*/usr/lib/|^\s*/System/'; then
++    echo "    ($CABEXTRACT links non-system libraries; not bundling it)"
++    CABEXTRACT=""
++  else
++    echo "    cabextract: $CABEXTRACT ($("$CABEXTRACT" --version 2>/dev/null | head -1))"
++  fi
++else
++  echo "    (no cabextract on this machine: brew install cabextract; the app then needs one at run time)"
++fi
+ 
+ # ---------------------------------------------------------------- 4. assemble
+ echo "==> Assembling $APP"
+@@ -139,6 +166,20 @@
+ [ -x "$RES/wine/$WINE_APP/Contents/Resources/wine/bin/wine" ] || { echo "Unexpected wine layout in $WINE_ASSET." >&2; exit 1; }
+ echo "$WINE_TAG $WINE_ASSET" > "$RES/wine/VERSION"
+ 
++mkdir -p "$RES/winetricks"
++tar -xzf "$WORK/winetricks-$WINETRICKS_TAG.tar.gz" -C "$RES/winetricks" --strip-components 2 \
++  "winetricks-$WINETRICKS_TAG/src/winetricks"
++tar -xzf "$WORK/winetricks-$WINETRICKS_TAG.tar.gz" -O "winetricks-$WINETRICKS_TAG/COPYING" > "$RES/winetricks/COPYING.winetricks"
++chmod +x "$RES/winetricks/winetricks"
++if [ -n "$CABEXTRACT" ]; then
++  cp "$CABEXTRACT" "$RES/winetricks/cabextract"
++  chmod +x "$RES/winetricks/cabextract"
++fi
++cat > "$RES/winetricks/README.txt" <<README
++winetricks $WINETRICKS_TAG (LGPL-2.1+, https://github.com/Winetricks/winetricks, see COPYING.winetricks)
++cabextract $( [ -n "$CABEXTRACT" ] && "$CABEXTRACT" --version 2>/dev/null | head -1 ) (GPL-3.0+, source: https://www.cabextract.org.uk/)
++README
++
+ # icon
+ ICONSET="$WORK/taf.iconset"
+ rm -rf "$ICONSET"; mkdir -p "$ICONSET"
+@@ -197,10 +238,11 @@
+ # Wine's builtin DLLs carry "Wine builtin DLL" at offset 0x40 of their DOS stub; the native one does not.
+ DPLAYX="$WINEPREFIX/drive_c/windows/syswow64/dplayx.dll"
+ if [ ! -f "$DPLAYX" ] || [ "$(dd if="$DPLAYX" bs=1 skip=64 count=16 2>/dev/null)" = "Wine builtin DLL" ]; then
+-  WINETRICKS="$(command -v winetricks || ls /opt/homebrew/bin/winetricks /usr/local/bin/winetricks 2>/dev/null | head -1)"
++  WINETRICKS="$RES/winetricks/winetricks"
++  [ -x "$WINETRICKS" ] || WINETRICKS="$(command -v winetricks || ls /opt/homebrew/bin/winetricks /usr/local/bin/winetricks 2>/dev/null | head -1)"
+   if [ -n "$WINETRICKS" ]; then
+     echo "--- installing DirectPlay into $WINEPREFIX with $WINETRICKS"
+-    PATH="$(dirname "$WINE"):/opt/homebrew/bin:/usr/local/bin:$PATH" WINE="$WINE" WINESERVER="$(dirname "$WINE")/wineserver" \
++    PATH="$RES/winetricks:$(dirname "$WINE"):/opt/homebrew/bin:/usr/local/bin:$PATH" WINE="$WINE" WINESERVER="$(dirname "$WINE")/wineserver" \
+       "$WINETRICKS" -q directplay || echo "--- winetricks directplay failed (exit $?)"
+   else
+     echo "--- DirectPlay is not installed in $WINEPREFIX and winetricks was not found (brew install winetricks cabextract)"
+@@ -226,6 +268,7 @@
+   -Dprism.dirtyopts=false -Dprism.forceGPU=true \
+   -Djava.library.path=. \
+   "-Dtaf.wineCommand=$WINE" \
++  "-Dtaf.winetricks=$RES/winetricks/winetricks" \
+   -cp "lib/*" com.faforever.client.Main "$@"
+ LAUNCHER
+ chmod +x "$CONTENTS/MacOS/taf-client"
+@@ -236,5 +279,6 @@
+ 
+ echo "==> Done: $APP ($(du -sh "$APP" | cut -f1))"
+ echo "    JRE:  $JRE_NAME"
++echo "    winetricks: $WINETRICKS_TAG$( [ -n "$CABEXTRACT" ] && echo ", cabextract bundled" )"
+ echo "    Wine: $WINE_TAG ($WINE_APP), prefix defaults to ~/.wine-taf"
+ echo "    Logs: ~/Library/Logs/TAForever/launcher.log and ~/.taforever/logs/client.log"
+--- a/src/main/java/com/faforever/client/modtest/ModTestController.java
++++ b/src/main/java/com/faforever/client/modtest/ModTestController.java
+@@ -73,6 +73,9 @@
+   public Label statusLabel;
+   public Button recheckButton;
+   public Button wineSettingsButton;
++  public Button wineSetupButton;
++  /** The cards from the last check, for Set up Wine's lobby registrations. */
++  private volatile List<ModReport> lastReports = List.of();
+ 
+   /** The last Mod Test log per mod, for "Open log". */
+   private final Map<String, Path> lastLogs = new ConcurrentHashMap<>();
+@@ -102,6 +105,18 @@
+     boolean wine = HostPlatform.runsExeThroughWine();
+     wineSettingsButton.setVisible(wine);
+     wineSettingsButton.setManaged(wine);
++    wineSetupButton.setVisible(wine);
++    wineSetupButton.setManaged(wine);
++  }
++
++  /** Runs the prefix setup (DirectPlay, ddraw override, lobby registrations), then checks the mods again. */
++  public void onWineSetup(ActionEvent event) {
++    List<String> mods = lastReports.stream()
++        .filter(r -> r.folder() != null && !r.engine().startsWith("Open"))
++        .map(ModReport::technicalName)
++        .toList();
++    new WineSetupWindow(modTestRoot.getScene().getWindow(), winePrefix(), mods, totalAnnihilationService::registerDplay,
++        preferencesService.getNewLogFile("winesetup", 0), this::recheck).show();
+   }
+ 
+   public void onWineSettings(ActionEvent event) {
+@@ -130,6 +145,7 @@
+           }
+           long problems = reports.stream().filter(r -> r.checks().stream().anyMatch(c -> !c.ok())).count();
+           statusLabel.setText(reports.size() + " mods checked; " + (problems == 0 ? "all ready." : problems + " with problems."));
++          lastReports = reports;
+           reports.forEach(report -> rowsBox.getChildren().add(row(report)));
+         }));
+   }
+--- a/src/main/resources/theme/mod_test.fxml
++++ b/src/main/resources/theme/mod_test.fxml
+@@ -12,6 +12,7 @@
+     <padding><Insets bottom="10.0" left="15.0" right="15.0" top="10.0"/></padding>
+     <HBox alignment="CENTER_LEFT" spacing="10">
+         <Button fx:id="recheckButton" mnemonicParsing="false" onAction="#onRecheck" text="Re-check"/>
++        <Button fx:id="wineSetupButton" mnemonicParsing="false" onAction="#onWineSetup" text="Set up Wine"/>
+         <Button fx:id="wineSettingsButton" mnemonicParsing="false" onAction="#onWineSettings" text="Wine settings"/>
+         <Label fx:id="statusLabel" wrapText="true"
+                text="Checks each game mod's install, wine and DirectPlay setup, and starts it on its own (no lobby)."/>
+--- a/build.gradle
++++ b/build.gradle
+@@ -248,6 +248,7 @@
+   include '**/fa/HostPlatformTest.java'
+   include '**/modtest/CncDdrawIniTest.java'
+   include '**/modtest/WineSettingsWindowTest.java'
++  include '**/modtest/WineSetupWindowTest.java'
+   include '**/fa/WineSettingsParsingTest.java'
+   // Test base classes / shared utilities — required by tests in the
+   // included packages above. Don't include broken siblings of these.
+--- /dev/null
++++ b/src/main/java/com/faforever/client/modtest/WineSetupWindow.java
+@@ -0,0 +1,319 @@
++package com.faforever.client.modtest;
++
++import com.faforever.client.fa.WineCommand;
++import javafx.application.Platform;
++import javafx.geometry.Insets;
++import javafx.geometry.Pos;
++import javafx.scene.Scene;
++import javafx.scene.control.Alert;
++import javafx.scene.control.Button;
++import javafx.scene.control.ButtonBar;
++import javafx.scene.control.ButtonType;
++import javafx.scene.control.Label;
++import javafx.scene.control.TextArea;
++import javafx.scene.layout.HBox;
++import javafx.scene.layout.Priority;
++import javafx.scene.layout.VBox;
++import javafx.stage.Stage;
++import javafx.stage.Window;
++import lombok.extern.slf4j.Slf4j;
++
++import java.io.BufferedReader;
++import java.io.IOException;
++import java.io.InputStream;
++import java.io.InputStreamReader;
++import java.io.PrintWriter;
++import java.nio.charset.StandardCharsets;
++import java.nio.file.Files;
++import java.nio.file.Path;
++import java.util.ArrayList;
++import java.util.List;
++import java.util.Map;
++import java.util.Optional;
++import java.util.concurrent.atomic.AtomicBoolean;
++
++/**
++ * "Set up Wine" (Linux/macOS): prepares the client's wine prefix the way the macOS launcher's first run does, each
++ * step skipped when it is already done: create the prefix, Microsoft DirectPlay (bundled winetricks), the cnc-ddraw
++ * override for TotalA.exe, and the DirectPlay lobby registration of each installed mod. Shows a live log (also saved
++ * to the log directory) and can be cancelled.
++ */
++@Slf4j
++final class WineSetupWindow {
++
++  /** Registers one mod's DirectPlay lobby entry; returns the exit code. */
++  interface DplayRegistrar {
++    int register(String mod) throws IOException, InterruptedException;
++  }
++
++  private final Path prefix;
++  private final List<String> mods;
++  private final DplayRegistrar registrar;
++  private final Path logFile;
++  private final Runnable onFinished;
++  private final Stage stage = new Stage();
++  private final TextArea logArea = new TextArea();
++  private final Label stepLabel = new Label("Ready.");
++  private final Button cancel = new Button("Cancel");
++  private final AtomicBoolean cancelled = new AtomicBoolean();
++  private volatile Process current;
++  private PrintWriter logWriter;
++  private boolean running;
++
++  WineSetupWindow(Window owner, Path prefix, List<String> mods, DplayRegistrar registrar, Path logFile,
++                  Runnable onFinished) {
++    this.prefix = prefix;
++    this.mods = mods;
++    this.registrar = registrar;
++    this.logFile = logFile;
++    this.onFinished = onFinished;
++    stage.initOwner(owner);
++    stage.setTitle("Set up Wine: " + prefix);
++    logArea.setEditable(false);
++    logArea.setWrapText(true);
++    logArea.setStyle("-fx-font-family: monospace;");
++    VBox.setVgrow(logArea, Priority.ALWAYS);
++    stepLabel.setStyle("-fx-font-weight: bold;");
++    cancel.setOnAction(e -> cancelOrClose());
++    stage.setOnCloseRequest(e -> cancelled.set(true));
++    HBox buttons = new HBox(cancel);
++    buttons.setAlignment(Pos.CENTER_RIGHT);
++    VBox root = new VBox(8, stepLabel, logArea, buttons);
++    root.setPadding(new Insets(12));
++    stage.setScene(new Scene(root, 720, 480));
++  }
++
++  /** The bundled winetricks (-Dtaf.winetricks, set by the macOS launcher), else one on PATH or from Homebrew. */
++  static Optional<Path> findWinetricks() {
++    List<Path> candidates = new ArrayList<>();
++    String bundled = System.getProperty("taf.winetricks");
++    if (bundled != null && !bundled.isBlank()) {
++      candidates.add(Path.of(bundled));
++    }
++    for (String dir : System.getenv().getOrDefault("PATH", "").split(":")) {
++      if (!dir.isBlank()) {
++        candidates.add(Path.of(dir, "winetricks"));
++      }
++    }
++    candidates.add(Path.of("/opt/homebrew/bin/winetricks"));
++    candidates.add(Path.of("/usr/local/bin/winetricks"));
++    candidates.add(Path.of("/usr/bin/winetricks"));
++    return candidates.stream().filter(Files::isExecutable).findFirst();
++  }
++
++  /** Whether a wineserver is up, i.e. wine programs (a game, dplaysvr.exe, ...) are still running. */
++  static boolean wineRunning() {
++    return ProcessHandle.allProcesses()
++        .map(p -> p.info().command().orElse(""))
++        .anyMatch(cmd -> cmd.endsWith("/wineserver") || cmd.endsWith("wineserver64"));
++  }
++
++  static boolean prefixExists(Path prefix) {
++    return Files.isRegularFile(prefix.resolve("system.reg"));
++  }
++
++  /** Same test as the launcher: wine's builtin dplayx carries "Wine builtin DLL" at offset 0x40. */
++  static boolean nativeDirectPlay(Path prefix) {
++    Path dplayx = prefix.resolve("drive_c/windows/syswow64/dplayx.dll");
++    if (!Files.isRegularFile(dplayx)) {
++      return false;
++    }
++    try (InputStream in = Files.newInputStream(dplayx)) {
++      byte[] header = in.readNBytes(80);
++      return header.length >= 80 && !new String(header, 64, 16, StandardCharsets.US_ASCII).equals("Wine builtin DLL");
++    } catch (IOException e) {
++      return false;
++    }
++  }
++
++  void show() {
++    stage.show();
++    stage.toFront();
++    if (wineRunning() && !nativeDirectPlay(prefix)) {
++      ButtonType stop = new ButtonType("Stop all Wine programs", ButtonBar.ButtonData.YES);
++      ButtonType anyway = new ButtonType("Continue anyway", ButtonBar.ButtonData.NO);
++      Alert ask = new Alert(Alert.AlertType.WARNING, "Wine programs are running (for example dplaysvr.exe from the "
++          + "last game). winetricks waits until they all exit, so the setup would hang.\n\nStop them now? A running "
++          + "game is ended too.", stop, anyway, ButtonType.CANCEL);
++      ask.initOwner(stage);
++      ButtonType answer = ask.showAndWait().orElse(ButtonType.CANCEL);
++      if (answer == ButtonType.CANCEL) {
++        stage.close();
++        return;
++      }
++      start(answer == stop);
++      return;
++    }
++    start(false);
++  }
++
++  private void start(boolean stopWineFirst) {
++    running = true;
++    try {
++      Files.createDirectories(logFile.getParent());
++      logWriter = new PrintWriter(Files.newBufferedWriter(logFile, StandardCharsets.UTF_8), true);
++    } catch (IOException e) {
++      log.warn("Wine setup: cannot write {}", logFile, e);
++    }
++    Thread thread = new Thread(() -> {
++      boolean ok = false;
++      try {
++        ok = run(stopWineFirst);
++      } catch (InterruptedException e) {
++        Thread.currentThread().interrupt();
++      } catch (IOException | RuntimeException e) {
++        line("ERROR: " + e.getMessage());
++        log.warn("Wine setup failed", e);
++      }
++      boolean success = ok;
++      line(cancelled.get() ? "Cancelled." : success ? "Done." : "Finished with problems; see above.");
++      line("Log: " + logFile);
++      if (logWriter != null) {
++        logWriter.close();
++      }
++      Platform.runLater(() -> {
++        running = false;
++        step(cancelled.get() ? "Cancelled." : success ? "Wine is set up." : "Wine setup finished with problems.");
++        cancel.setText("Close");
++        onFinished.run();
++      });
++    }, "wine-setup");
++    thread.setDaemon(true);
++    thread.start();
++  }
++
++  private boolean run(boolean stopWineFirst) throws IOException, InterruptedException {
++    List<String> wine = WineCommand.wine();
++    Path wineBin = Path.of(wine.get(wine.size() - 1));
++    Path wineserver = wineBin.resolveSibling("wineserver");
++    boolean ok = true;
++    line("Prefix: " + prefix);
++    line("Wine: " + String.join(" ", wine));
++
++    if (stopWineFirst) {
++      step("Stopping wine programs…");
++      exec(List.of(Files.isExecutable(wineserver) ? wineserver.toString() : "wineserver", "-k"), Map.of());
++    }
++
++    step("1/4 Wine prefix");
++    if (prefixExists(prefix)) {
++      line("✓ The prefix exists.");
++    } else {
++      line("Creating the prefix (wineboot -u)…");
++      ok &= check(execWine(List.of("wineboot", "-u")) == 0 && prefixExists(prefix), "prefix created");
++    }
++    if (cancelled.get()) {
++      return false;
++    }
++
++    step("2/4 Microsoft DirectPlay");
++    if (nativeDirectPlay(prefix)) {
++      line("✓ DirectPlay is already installed.");
++    } else {
++      Optional<Path> winetricks = findWinetricks();
++      if (winetricks.isEmpty()) {
++        line("✗ winetricks not found (install it, e.g. brew install winetricks cabextract, or your distribution's package).");
++        ok = false;
++      } else {
++        line("Running " + winetricks.get() + " -q directplay…");
++        String path = winetricks.get().getParent() + ":" + wineBin.getParent() + ":/opt/homebrew/bin:/usr/local/bin:"
++            + System.getenv().getOrDefault("PATH", "/usr/bin:/bin");
++        int exit = exec(List.of(winetricks.get().toString(), "-q", "directplay"), Map.of(
++            "PATH", path,
++            "WINE", wineBin.toString(),
++            "WINESERVER", wineserver.toString()));
++        ok &= check(exit == 0 && nativeDirectPlay(prefix), "DirectPlay installed");
++      }
++    }
++    if (cancelled.get()) {
++      return false;
++    }
++
++    step("3/4 cnc-ddraw override for TotalA.exe");
++    if (CncDdraw.isOverrideSet(prefix)) {
++      line("✓ ddraw=native,builtin is already set.");
++    } else {
++      int exit = execWine(List.of("reg", "add", "HKCU\\Software\\Wine\\AppDefaults\\TotalA.exe\\DllOverrides",
++          "/v", "ddraw", "/t", "REG_SZ", "/d", "native,builtin", "/f"));
++      ok &= check(exit == 0, "ddraw override set");
++    }
++    if (cancelled.get()) {
++      return false;
++    }
++
++    step("4/4 DirectPlay lobby registration");
++    if (mods.isEmpty()) {
++      line("(no mod has an installation folder yet; use Set up… on a mod card, then run this again)");
++    }
++    for (String mod : mods) {
++      if (cancelled.get()) {
++        return false;
++      }
++      line("Registering " + mod + "…");
++      ok &= check(registrar.register(mod) == 0, mod + " registered");
++    }
++    return ok;
++  }
++
++  private boolean check(boolean ok, String what) {
++    line((ok ? "✓ " : "✗ ") + what + (ok ? "" : " — failed"));
++    return ok;
++  }
++
++  private int execWine(List<String> arguments) throws IOException, InterruptedException {
++    List<String> command = new ArrayList<>(WineCommand.wine());
++    command.addAll(arguments);
++    return exec(command, Map.of());
++  }
++
++  /** Runs a command with WINEPREFIX set, streaming its output into the log; returns the exit code. */
++  private int exec(List<String> command, Map<String, String> env) throws IOException, InterruptedException {
++    ProcessBuilder builder = new ProcessBuilder(command).redirectErrorStream(true);
++    builder.environment().put("WINEPREFIX", prefix.toString());
++    builder.environment().put("WINEDEBUG", "-all");
++    builder.environment().putAll(env);
++    Process process = builder.start();
++    current = process;
++    try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
++      String out;
++      while ((out = reader.readLine()) != null) {
++        // MoltenVK prints its device report on every wine start; keep the log readable
++        if (!out.startsWith("[mvk-info]") && !out.startsWith("\t")) {
++          line("  " + out);
++        }
++      }
++    }
++    int exit = process.waitFor();
++    current = null;
++    return exit;
++  }
++
++  private void step(String text) {
++    Platform.runLater(() -> stepLabel.setText(text));
++    if (!text.endsWith(".")) {
++      line("== " + text);
++    }
++  }
++
++  private void line(String text) {
++    if (logWriter != null) {
++      logWriter.println(text);
++    }
++    Platform.runLater(() -> logArea.appendText(text + "\n"));
++  }
++
++  private void cancelOrClose() {
++    if (!running) {
++      stage.close();
++      return;
++    }
++    cancelled.set(true);
++    Process process = current;
++    if (process != null) {
++      process.descendants().forEach(ProcessHandle::destroy);
++      process.destroy();
++    }
++    step("Cancelling…");
++  }
++
++}
+--- /dev/null
++++ b/src/test/java/com/faforever/client/modtest/WineSetupWindowTest.java
+@@ -0,0 +1,40 @@
++package com.faforever.client.modtest;
++
++import org.junit.jupiter.api.Test;
++import org.junit.jupiter.api.io.TempDir;
++
++import java.nio.charset.StandardCharsets;
++import java.nio.file.Files;
++import java.nio.file.Path;
++
++import static org.junit.jupiter.api.Assertions.assertFalse;
++import static org.junit.jupiter.api.Assertions.assertTrue;
++
++class WineSetupWindowTest {
++
++  private static byte[] dll(String marker) {
++    byte[] bytes = new byte[256];
++    bytes[0] = 'M';
++    bytes[1] = 'Z';
++    if (marker != null) {
++      byte[] m = marker.getBytes(StandardCharsets.US_ASCII);
++      System.arraycopy(m, 0, bytes, 64, m.length);
++    }
++    return bytes;
++  }
++
++  @Test
++  void detectsPrefixAndDirectPlayState(@TempDir Path prefix) throws Exception {
++    assertFalse(WineSetupWindow.prefixExists(prefix));
++    assertFalse(WineSetupWindow.nativeDirectPlay(prefix));
++
++    Files.writeString(prefix.resolve("system.reg"), "WINE REGISTRY Version 2\n");
++    Path syswow64 = Files.createDirectories(prefix.resolve("drive_c/windows/syswow64"));
++    Files.write(syswow64.resolve("dplayx.dll"), dll("Wine builtin DLL"));
++    assertTrue(WineSetupWindow.prefixExists(prefix));
++    assertFalse(WineSetupWindow.nativeDirectPlay(prefix));
++
++    Files.write(syswow64.resolve("dplayx.dll"), dll(null));
++    assertTrue(WineSetupWindow.nativeDirectPlay(prefix));
++  }
++}

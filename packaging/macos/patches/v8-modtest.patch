@@ -1,0 +1,504 @@
+--- a/src/main/java/com/faforever/client/fa/TotalAnnihilationService.java
++++ b/src/main/java/com/faforever/client/fa/TotalAnnihilationService.java
+@@ -482,9 +482,49 @@
+     if (oaLaunchServer != null) {
+       oaLaunchServer.close();
+       oaLaunchServer = null;
++    }
++  }
++
++  /**
++   * Mod Test tab: starts the installed game on its own, without the lobby, talauncher or gpgnet4ta, in its install
++   * folder and with its command line options (TotalA.exe through wine on Linux/macOS, or Open Annihilation).
++   * The game's console output goes to {@code logFile}.
++   */
++  public Process startModTest(String modTechnical, Path logFile) throws IOException {
++    TotalAnnihilationPrefs prefs = preferencesService.getTotalAnnihilation(modTechnical);
++    if (prefs.getInstalledExePath() == null) {
++      throw new IOException("No installation folder is set for " + modTechnical);
++    }
++    List<String> command;
++    if (isOpenAnnihilation(modTechnical)) {
++      Path oaExe = oaInstallationService.ensureExecutable(modTechnical).join();
++      oaProfileInstaller.ensureInstalled(modTechnical, prefs.getInstalledPath());
++      command = OaCommands.offline(oaExe, prefs.getInstalledPath(), true, prefs.getOaExtraArgs());
++    } else {
++      command = getTotalACommand(prefs.getInstalledExePath().getFileName());
++      String options = prefs.getCommandLineOptions();
++      if (options != null && !options.isBlank()) {
++        command.addAll(Arrays.asList(options.trim().split("\\s+")));
++      }
+     }
++    ProcessBuilder processBuilder = new ProcessBuilder(command)
++        .directory(prefs.getInstalledPath().toFile())
++        .redirectErrorStream(true)
++        .redirectOutput(logFile.toFile());
++    logger.info("Mod test {}: {}", modTechnical, LogRedactUtil.redactCommand(command));
++    return processBuilder.start();
+   }
+ 
++  /** Mod Test tab: writes the mod's DirectPlay lobby registration, as before each lobby launch. Returns the exit code. */
++  public int registerDplay(String modTechnical) throws IOException, InterruptedException {
++    TotalAnnihilationPrefs prefs = preferencesService.getTotalAnnihilation(modTechnical);
++    if (prefs.getInstalledExePath() == null) {
++      throw new IOException("No installation folder is set for " + modTechnical);
++    }
++    return launch(getNativeGpgnet4taDir(), getRegisterDplayCommand(prefs.getBaseGameName(), prefs.getInstalledPath(),
++        prefs.getInstalledExePath().getFileName(), prefs.getCommandLineOptions(), 0)).waitFor();
++  }
++
+   public Process startGameOffline(String modTechnical, List<String> args) throws IOException {
+     TotalAnnihilationPrefs prefs = preferencesService.getTotalAnnihilation(modTechnical);
+     if (isOpenAnnihilation(modTechnical)) {
+--- a/src/main/java/com/faforever/client/main/event/NavigationItem.java
++++ b/src/main/java/com/faforever/client/main/event/NavigationItem.java
+@@ -20,6 +20,7 @@
+   TUTORIALS("theme/tutorial.fxml", "main.tutorials"),
+   TOURNAMENTS("theme/tournaments/tournaments.fxml", "main.tournaments"),
+   TADA("theme/tada.fxml", "main.tada"),
++  MOD_TEST("theme/mod_test.fxml", "main.modTest"),
+   WAGER("theme/wager/wager.fxml", "main.wager");
+ 
+   private static final HashMap<String, NavigationItem> fromString;
+--- a/src/main/java/com/faforever/client/main/MainController.java
++++ b/src/main/java/com/faforever/client/main/MainController.java
+@@ -138,6 +138,7 @@
+   public ToggleButton leaderboardsButton;
+   public ToggleButton tournamentsButton;
+   public ToggleButton tadaButton;
++  public ToggleButton modTestButton;
+   public ToggleButton wagerButton;
+   public StackPane contentWrapperPane;
+   public ToggleGroup mainNavigation;
+@@ -210,6 +211,7 @@
+     tournamentsButton.setUserData(NavigationItem.TOURNAMENTS);
+     tutorialsButton.setUserData(NavigationItem.TUTORIALS);
+     tadaButton.setUserData(NavigationItem.TADA);
++    modTestButton.setUserData(NavigationItem.MOD_TEST);
+     wagerButton.setUserData(NavigationItem.WAGER);
+     eventBus.register(this);
+ 
+--- a/src/main/resources/theme/main.fxml
++++ b/src/main/resources/theme/main.fxml
+@@ -74,6 +74,9 @@
+                       <ToggleButton fx:id="tadaButton" disable="false" minWidth="-Infinity" mnemonicParsing="false"
+                                     onAction="#onNavigateButtonClicked" styleClass="main-navigation-button"
+                                     text="%main.tada" toggleGroup="$mainNavigation"/>
++                      <ToggleButton fx:id="modTestButton" minWidth="-Infinity" mnemonicParsing="false"
++                                    onAction="#onNavigateButtonClicked" styleClass="main-navigation-button"
++                                    text="%main.modTest" toggleGroup="$mainNavigation"/>
+                       <ToggleButton fx:id="wagerButton" disable="false" minWidth="-Infinity" mnemonicParsing="false"
+                                     onAction="#onNavigateButtonClicked" styleClass="main-navigation-button"
+                                     text="%main.wager" toggleGroup="$mainNavigation"/>
+--- a/src/main/resources/i18n/messages.properties
++++ b/src/main/resources/i18n/messages.properties
+@@ -950,6 +950,7 @@
+ main.play = Play
+ main.replay = Replays
+ main.tada = TADA
++main.modTest = Mod Test
+ main.wager = Wager
+ main.tournaments = Tournaments
+ 
+--- /dev/null
++++ b/src/main/java/com/faforever/client/modtest/ModTestController.java
+@@ -0,0 +1,373 @@
++package com.faforever.client.modtest;
++
++import com.faforever.client.fa.HostPlatform;
++import com.faforever.client.fa.TotalAnnihilationService;
++import com.faforever.client.fa.WineCommand;
++import com.faforever.client.fa.oa.OaInstallationService;
++import com.faforever.client.fa.oa.OaInstallationService.InstalledOa;
++import com.faforever.client.fa.oa.OaPolicy;
++import com.faforever.client.fx.AbstractViewController;
++import com.faforever.client.fx.JavaFxUtil;
++import com.faforever.client.fx.PlatformService;
++import com.faforever.client.main.event.NavigateEvent;
++import com.faforever.client.mod.FeaturedMod;
++import com.faforever.client.mod.ModService;
++import com.faforever.client.preferences.PreferencesService;
++import com.faforever.client.preferences.TotalAnnihilationPrefs;
++import com.faforever.client.ui.preferences.event.GameDirectoryChooseEvent;
++import com.faforever.client.update.ClientConfiguration.OaMod;
++import com.google.common.eventbus.EventBus;
++import javafx.event.ActionEvent;
++import javafx.geometry.Pos;
++import javafx.scene.Node;
++import javafx.scene.control.Button;
++import javafx.scene.control.Label;
++import javafx.scene.layout.HBox;
++import javafx.scene.layout.VBox;
++import lombok.RequiredArgsConstructor;
++import lombok.extern.slf4j.Slf4j;
++import org.springframework.beans.factory.config.ConfigurableBeanFactory;
++import org.springframework.context.annotation.Scope;
++import org.springframework.stereotype.Component;
++
++import java.io.IOException;
++import java.io.InputStream;
++import java.nio.charset.StandardCharsets;
++import java.nio.file.Files;
++import java.nio.file.Path;
++import java.util.ArrayList;
++import java.util.List;
++import java.util.Locale;
++import java.util.Map;
++import java.util.concurrent.CompletableFuture;
++import java.util.concurrent.ConcurrentHashMap;
++import java.util.concurrent.TimeUnit;
++import java.util.stream.Stream;
++
++/**
++ * "Mod Test" tab: for each featured mod, checks what a local launch needs (install, DLLs, wine, DirectPlay, Open
++ * Annihilation) and starts the game on its own, without the lobby, so a mod can be tried without hosting.
++ */
++@Component
++@Scope(ConfigurableBeanFactory.SCOPE_PROTOTYPE)
++@Slf4j
++@RequiredArgsConstructor
++public class ModTestController extends AbstractViewController<Node> {
++
++  private static final List<String> REQUIRED_DLLS = List.of("playx.dll", "draw.dll", "musi.dll");
++  private static final String WINE_BUILTIN_MARKER = "Wine builtin DLL";
++
++  private final ModService modService;
++  private final PreferencesService preferencesService;
++  private final TotalAnnihilationService totalAnnihilationService;
++  private final OaInstallationService oaInstallationService;
++  private final PlatformService platformService;
++  private final EventBus eventBus;
++
++  public VBox modTestRoot;
++  public VBox rowsBox;
++  public Label statusLabel;
++  public Button recheckButton;
++
++  /** The last Mod Test log per mod, for "Open log". */
++  private final Map<String, Path> lastLogs = new ConcurrentHashMap<>();
++  private boolean checkedOnce;
++
++  record Check(boolean ok, String text) {
++  }
++
++  record ModReport(String technicalName, String displayName, String engine, List<Check> checks, Path folder) {
++  }
++
++  @Override
++  public Node getRoot() {
++    return modTestRoot;
++  }
++
++  @Override
++  protected void onDisplay(NavigateEvent navigateEvent) {
++    if (!checkedOnce) {
++      checkedOnce = true;
++      recheck();
++    }
++  }
++
++  public void onRecheck(ActionEvent event) {
++    recheck();
++  }
++
++  private void recheck() {
++    recheckButton.setDisable(true);
++    statusLabel.setText("Checking…");
++    modService.getFeaturedMods()
++        .thenApplyAsync(mods -> mods.stream()
++            .filter(FeaturedMod::isVisible)
++            .map(mod -> check(mod.getTechnicalName(), mod.getDisplayName()))
++            .toList())
++        .whenComplete((reports, throwable) -> JavaFxUtil.runLater(() -> {
++          recheckButton.setDisable(false);
++          rowsBox.getChildren().clear();
++          if (throwable != null) {
++            log.warn("Mod Test: could not load the featured mods", throwable);
++            statusLabel.setText("Could not load the game mods from the server: " + throwable.getMessage());
++            return;
++          }
++          long problems = reports.stream().filter(r -> r.checks().stream().anyMatch(c -> !c.ok())).count();
++          statusLabel.setText(reports.size() + " mods checked; " + (problems == 0 ? "all ready." : problems + " with problems."));
++          reports.forEach(report -> rowsBox.getChildren().add(row(report)));
++        }));
++  }
++
++  // ------------------------------------------------------------------ checks (off the FX thread)
++
++  ModReport check(String mod, String displayName) {
++    List<Check> checks = new ArrayList<>();
++    TotalAnnihilationPrefs prefs = preferencesService.getTotalAnnihilation(mod);
++    Path exe = prefs.getInstalledExePath();
++    Path folder = exe == null ? null : prefs.getInstalledPath();
++    boolean oa = totalAnnihilationService.isOpenAnnihilation(mod);
++
++    if (exe == null) {
++      checks.add(new Check(false, "No installation folder set (use Set up…)"));
++    } else if (!oa && !Files.isRegularFile(exe)) {
++      checks.add(new Check(false, "Game executable missing: " + exe));
++    } else if (!oa) {
++      checks.add(new Check(true, "Game executable: " + exe));
++    } else {
++      checks.add(Files.isDirectory(folder)
++          ? new Check(true, "Mod folder: " + folder)
++          : new Check(false, "Mod folder missing: " + folder));
++    }
++
++    if (oa) {
++      checks.addAll(checkOa(mod));
++    } else {
++      if (folder != null && Files.isDirectory(folder)) {
++        checks.add(checkDlls(folder));
++      }
++      if (HostPlatform.runsExeThroughWine()) {
++        checks.add(checkWine());
++        checks.add(checkNativeDplay());
++        checks.add(checkDplayRegistration(mod, folder));
++      }
++    }
++    return new ModReport(mod, displayName == null ? mod : displayName, oa ? "Open Annihilation" : "Cavedog TA", checks, folder);
++  }
++
++  private Check checkDlls(Path folder) {
++    List<String> present = new ArrayList<>();
++    try (Stream<Path> files = Files.list(folder)) {
++      files.forEach(f -> present.add(f.getFileName().toString().toLowerCase(Locale.ROOT)));
++    } catch (IOException e) {
++      return new Check(false, "Cannot read " + folder + ": " + e.getMessage());
++    }
++    List<String> missing = REQUIRED_DLLS.stream().filter(dll -> !present.contains(dll)).toList();
++    return missing.isEmpty()
++        ? new Check(true, "Required DLLs present (" + String.join(", ", REQUIRED_DLLS) + ")")
++        : new Check(false, "Missing in the game folder: " + String.join(", ", missing));
++  }
++
++  private Check checkWine() {
++    List<String> wine = WineCommand.get();
++    String first = wine.isEmpty() ? "wine" : wine.get(0);
++    Path resolved = null;
++    if (first.contains("/")) {
++      resolved = Path.of(first);
++    } else {
++      String pathEnv = System.getenv().getOrDefault("PATH", "");
++      for (String dir : pathEnv.split(":")) {
++        Path candidate = Path.of(dir, first);
++        if (Files.isExecutable(candidate)) {
++          resolved = candidate;
++          break;
++        }
++      }
++    }
++    return resolved != null && Files.isExecutable(resolved)
++        ? new Check(true, "Wine: " + resolved)
++        : new Check(false, "Wine not found (" + first + ")");
++  }
++
++  static Path winePrefix() {
++    String prefix = System.getenv("WINEPREFIX");
++    if (prefix != null && !prefix.isBlank()) {
++      return Path.of(prefix);
++    }
++    return Path.of(System.getProperty("user.home"), HostPlatform.isMac() ? ".wine-taf" : ".wine");
++  }
++
++  private Check checkNativeDplay() {
++    Path prefix = winePrefix();
++    Path dplayx = prefix.resolve("drive_c/windows/syswow64/dplayx.dll");
++    if (!Files.isRegularFile(dplayx)) {
++      dplayx = prefix.resolve("drive_c/windows/system32/dplayx.dll");
++    }
++    if (!Files.isRegularFile(dplayx)) {
++      return new Check(false, "No dplayx.dll in the wine prefix " + prefix);
++    }
++    try (InputStream in = Files.newInputStream(dplayx)) {
++      byte[] header = in.readNBytes(80);
++      boolean builtin = header.length >= 80
++          && new String(header, 64, 16, StandardCharsets.US_ASCII).equals(WINE_BUILTIN_MARKER);
++      return builtin
++          ? new Check(false, "DirectPlay is wine's builtin in " + prefix + " (run: winetricks directplay)")
++          : new Check(true, "Native DirectPlay installed in " + prefix);
++    } catch (IOException e) {
++      return new Check(false, "Cannot read " + dplayx + ": " + e.getMessage());
++    }
++  }
++
++  /** Looks for the mod's "Total Annihilation Forever (MOD)" lobby registration in the prefix's system.reg. */
++  private Check checkDplayRegistration(String mod, Path folder) {
++    Path systemReg = winePrefix().resolve("system.reg");
++    String key = "\\\\DirectPlay\\\\Applications\\\\Total Annihilation Forever (" + mod.toUpperCase(Locale.ROOT) + ")]";
++    List<String> lines;
++    try {
++      lines = Files.readAllLines(systemReg, StandardCharsets.ISO_8859_1);
++    } catch (IOException e) {
++      return new Check(false, "Cannot read " + systemReg + ": " + e.getMessage());
++    }
++    String registeredPath = null;
++    boolean found = false;
++    for (String line : lines) {
++      if (!found) {
++        found = line.startsWith("[") && line.toUpperCase(Locale.ROOT).contains(key.toUpperCase(Locale.ROOT));
++        continue;
++      }
++      if (line.isBlank() || line.startsWith("[")) {
++        break;
++      }
++      if (line.startsWith("\"Path\"=\"")) {
++        registeredPath = line.substring(8, line.length() - 1).replace("\\\\", "\\");
++      }
++    }
++    if (!found) {
++      return new Check(false, "No DirectPlay registration yet (use Register DirectPlay)");
++    }
++    if (folder != null && registeredPath != null
++        && !registeredPath.equalsIgnoreCase(WineCommand.toWindowsPath(folder.toAbsolutePath()))) {
++      return new Check(false, "DirectPlay registration points to " + registeredPath + ", not this folder (use Register DirectPlay)");
++    }
++    return new Check(true, "DirectPlay registration: " + registeredPath);
++  }
++
++  private List<Check> checkOa(String mod) {
++    List<Check> checks = new ArrayList<>();
++    InstalledOa installed = oaInstallationService.findInstalled(mod);
++    if (installed.exe() == null) {
++      checks.add(new Check(false, "Open Annihilation is not installed (use Set up…)"));
++      return checks;
++    }
++    checks.add(new Check(true, "Open Annihilation: " + installed.exe()));
++    checks.add(installed.version() == null
++        ? new Check(false, "Could not read the Open Annihilation version")
++        : new Check(true, "Version " + installed.version()));
++    OaMod policy = OaPolicy.forMod(preferencesService.getClientRemoteConfiguration(), mod).orElse(null);
++    if (policy == null) {
++      checks.add(new Check(false, "The server does not offer Open Annihilation for this mod"));
++    } else if (installed.version() != null) {
++      checks.add(OaPolicy.isVersionAllowed(policy, installed.version())
++          ? new Check(true, "The server allows this version")
++          : new Check(false, "The server does not allow version " + installed.version()));
++    }
++    return checks;
++  }
++
++  // ------------------------------------------------------------------ UI
++
++  private Node row(ModReport report) {
++    Label title = new Label(report.displayName() + "  (" + report.technicalName() + ")");
++    title.setStyle("-fx-font-weight: bold; -fx-font-size: 1.15em;");
++    Label engine = new Label(report.engine());
++    engine.setStyle("-fx-opacity: 0.7;");
++    HBox header = new HBox(10, title, engine);
++    header.setAlignment(Pos.BASELINE_LEFT);
++
++    VBox checks = new VBox(2);
++    for (Check check : report.checks()) {
++      Label label = new Label((check.ok() ? "✓  " : "✗  ") + check.text());
++      label.setWrapText(true);
++      label.setStyle(check.ok() ? "-fx-text-fill: #5cb85c;" : "-fx-text-fill: #e0605a;");
++      checks.getChildren().add(label);
++    }
++
++    String mod = report.technicalName();
++    Button launch = new Button("Launch offline");
++    launch.setOnAction(e -> launch(mod, report.displayName()));
++    launch.setDisable(report.folder() == null);
++    Button register = new Button("Register DirectPlay");
++    register.setOnAction(e -> register(mod, register));
++    register.setDisable(report.folder() == null || !HostPlatform.runsExeThroughWine()
++        || report.engine().startsWith("Open"));
++    Button setUp = new Button("Set up…");
++    setUp.setOnAction(e -> eventBus.post(new GameDirectoryChooseEvent(mod)));
++    Button openFolder = new Button("Open folder");
++    openFolder.setDisable(report.folder() == null);
++    openFolder.setOnAction(e -> platformService.reveal(report.folder()));
++    Button openLog = new Button("Open log");
++    openLog.setOnAction(e -> openLog(mod));
++    HBox actions = new HBox(8, launch, register, setUp, openFolder, openLog);
++    actions.setAlignment(Pos.CENTER_LEFT);
++
++    VBox box = new VBox(6, header, checks, actions);
++    box.setStyle("-fx-padding: 10; -fx-border-color: rgba(128,128,128,0.35); -fx-border-radius: 4;");
++    return box;
++  }
++
++  private void launch(String mod, String displayName) {
++    statusLabel.setText("Starting " + displayName + "…");
++    CompletableFuture.runAsync(() -> {
++      Path logFile = preferencesService.getNewLogFile("modtest_" + mod, 0);
++      lastLogs.put(mod, logFile);
++      try {
++        Process process = totalAnnihilationService.startModTest(mod, logFile);
++        JavaFxUtil.runLater(() -> statusLabel.setText(displayName + " started; output goes to " + logFile));
++        process.onExit().thenAccept(p -> JavaFxUtil.runLater(
++            () -> statusLabel.setText(displayName + " exited with code " + p.exitValue() + " (log: " + logFile + ")")));
++      } catch (IOException | RuntimeException e) {
++        log.warn("Mod Test: could not start {}", mod, e);
++        JavaFxUtil.runLater(() -> statusLabel.setText("Could not start " + displayName + ": " + e.getMessage()));
++      }
++    });
++  }
++
++  private void register(String mod, Button button) {
++    button.setDisable(true);
++    statusLabel.setText("Registering DirectPlay for " + mod + "…");
++    CompletableFuture.supplyAsync(() -> {
++      try {
++        int exit = totalAnnihilationService.registerDplay(mod);
++        // wine writes the registry to system.reg a few seconds after its last process exits
++        TimeUnit.SECONDS.sleep(4);
++        return "DirectPlay registration for " + mod + " finished (exit code " + exit + ").";
++      } catch (IOException e) {
++        return "DirectPlay registration for " + mod + " failed: " + e.getMessage();
++      } catch (InterruptedException e) {
++        Thread.currentThread().interrupt();
++        return "DirectPlay registration for " + mod + " was interrupted.";
++      }
++    }).thenAccept(message -> JavaFxUtil.runLater(() -> {
++      button.setDisable(false);
++      recheck();
++      statusLabel.setText(message);
++    }));
++  }
++
++  private void openLog(String mod) {
++    Path log = lastLogs.get(mod);
++    if (log == null || !Files.exists(log)) {
++      try (Stream<Path> files = Files.list(preferencesService.getFafLogDirectory())) {
++        log = files.filter(f -> f.getFileName().toString().startsWith("modtest_" + mod))
++            .max((a, b) -> Long.compare(a.toFile().lastModified(), b.toFile().lastModified()))
++            .orElse(null);
++      } catch (IOException e) {
++        log = null;
++      }
++    }
++    if (log == null) {
++      statusLabel.setText("No Mod Test log for " + mod + " yet; it is written when you use Launch offline.");
++      return;
++    }
++    platformService.reveal(log);
++  }
++}
+--- /dev/null
++++ b/src/main/resources/theme/mod_test.fxml
+@@ -0,0 +1,23 @@
++<?xml version="1.0" encoding="UTF-8"?>
++
++<?import javafx.geometry.Insets?>
++<?import javafx.scene.control.Button?>
++<?import javafx.scene.control.Label?>
++<?import javafx.scene.control.ScrollPane?>
++<?import javafx.scene.layout.HBox?>
++<?import javafx.scene.layout.VBox?>
++<VBox xmlns:fx="http://javafx.com/fxml/1" xmlns="http://javafx.com/javafx/8.0.141" fx:id="modTestRoot"
++      maxHeight="1.7976931348623157E308" maxWidth="1.7976931348623157E308" minHeight="0.0" minWidth="0.0"
++      spacing="10" fx:controller="com.faforever.client.modtest.ModTestController">
++    <padding><Insets bottom="10.0" left="15.0" right="15.0" top="10.0"/></padding>
++    <HBox alignment="CENTER_LEFT" spacing="10">
++        <Button fx:id="recheckButton" mnemonicParsing="false" onAction="#onRecheck" text="Re-check"/>
++        <Label fx:id="statusLabel" wrapText="true"
++               text="Checks each game mod's install, wine and DirectPlay setup, and starts it on its own (no lobby)."/>
++    </HBox>
++    <ScrollPane fitToWidth="true" VBox.vgrow="ALWAYS">
++        <VBox fx:id="rowsBox" spacing="14">
++            <padding><Insets bottom="5.0" left="5.0" right="5.0" top="5.0"/></padding>
++        </VBox>
++    </ScrollPane>
++</VBox>

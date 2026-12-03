@@ -38,7 +38,28 @@ public final class WineCommand {
   private WineCommand() {
   }
 
+  /**
+   * The wine command with the player's launch settings ({@link WineLaunchSettings}: sync mode, Metal HUD, ...) put in
+   * front as {@code /usr/bin/env NAME=value}, so every launch through here gets them.
+   */
   public static List<String> get() {
+    List<String> wine = wine();
+    if (!HostPlatform.runsExeThroughWine()) {
+      return wine;
+    }
+    java.util.Map<String, String> env = WineLaunchSettings.load().environment(HostPlatform.isMac());
+    if (env.isEmpty()) {
+      return wine;
+    }
+    List<String> command = new java.util.ArrayList<>();
+    command.add("/usr/bin/env");
+    env.forEach((name, value) -> command.add(name + "=" + value));
+    command.addAll(wine);
+    return command;
+  }
+
+  /** The wine command itself (the wine binary, or the configured command), without launch settings. */
+  public static List<String> wine() {
     String configured = System.getProperty(PROPERTY, System.getenv(ENV));
     if (configured != null && !configured.isBlank()) {
       return parse(configured);
@@ -56,6 +77,20 @@ public final class WineCommand {
       }
     }
     return List.of("wine");
+  }
+
+  /**
+   * The Windows form of an absolute host path, for values a Windows program stores and later hands back to Windows
+   * APIs (e.g. the DirectPlay lobby registration's Path and CurrentDirectory). Wine maps drive Z: to the host root,
+   * so {@code /Users/me/TA} becomes {@code Z:\Users\me\TA}. Relative paths and paths that already have a drive
+   * letter are returned unchanged.
+   */
+  public static String toWindowsPath(Path path) {
+    String s = path.toString();
+    if (!s.startsWith("/")) {
+      return s;
+    }
+    return "Z:" + s.replace('/', '\\');
   }
 
   static Path findInApplications(Path applications) {

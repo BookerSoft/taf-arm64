@@ -1,0 +1,451 @@
+--- a/src/main/java/com/faforever/client/fa/WineLaunchSettings.java
++++ b/src/main/java/com/faforever/client/fa/WineLaunchSettings.java
+@@ -16,12 +16,27 @@
+  * talauncher, maptool, faf-uid, the replayer), as Rum/Whisky apply their bottle settings. Kept in
+  * ~/.taforever/wine-launch.properties; {@link WineCommand#get()} prepends them with {@code /usr/bin/env}.
+  */
+-public record WineLaunchSettings(Sync sync, boolean metalHud, boolean advertiseAvx) {
++public record WineLaunchSettings(Sync sync, boolean metalHud, boolean advertiseAvx, boolean dxmtLog, boolean metalFx,
++                                 boolean dxmtShaderCache) {
+ 
+   public enum Sync { NONE, ESYNC, MSYNC }
+ 
+-  public static final WineLaunchSettings DEFAULTS = new WineLaunchSettings(Sync.NONE, false, false);
++  public static final WineLaunchSettings DEFAULTS = new WineLaunchSettings(Sync.NONE, false, false, false, false, false);
+ 
++  public WineLaunchSettings(Sync sync, boolean metalHud, boolean advertiseAvx) {
++    this(sync, metalHud, advertiseAvx, false, false, false);
++  }
++
++  /** Where DXMT writes its logs (DXMT_LOG_PATH) when {@link #dxmtLog()} is on; files there mean D3D11 ran on Metal. */
++  public static Path dxmtLogDir() {
++    return Path.of(System.getProperty("user.home"), ".taforever", "logs", "dxmt");
++  }
++
++  /** DXMT's shader cache (DXMT_SHADER_CACHE_PATH) when {@link #dxmtShaderCache()} is on. */
++  public static Path dxmtShaderCacheDir() {
++    return Path.of(System.getProperty("user.home"), ".taforever", "cache", "dxmt");
++  }
++
+   static Path file() {
+     return Path.of(System.getProperty("user.home"), ".taforever", "wine-launch.properties");
+   }
+@@ -48,7 +63,10 @@
+     }
+     return new WineLaunchSettings(sync,
+         Boolean.parseBoolean(properties.getProperty("metalHud", "false").trim()),
+-        Boolean.parseBoolean(properties.getProperty("advertiseAvx", "false").trim()));
++        Boolean.parseBoolean(properties.getProperty("advertiseAvx", "false").trim()),
++        Boolean.parseBoolean(properties.getProperty("dxmtLog", "false").trim()),
++        Boolean.parseBoolean(properties.getProperty("metalFx", "false").trim()),
++        Boolean.parseBoolean(properties.getProperty("dxmtShaderCache", "false").trim()));
+   }
+ 
+   public void save() throws IOException {
+@@ -60,13 +78,16 @@
+     properties.setProperty("sync", sync.name().toLowerCase(Locale.ROOT));
+     properties.setProperty("metalHud", String.valueOf(metalHud));
+     properties.setProperty("advertiseAvx", String.valueOf(advertiseAvx));
++    properties.setProperty("dxmtLog", String.valueOf(dxmtLog));
++    properties.setProperty("metalFx", String.valueOf(metalFx));
++    properties.setProperty("dxmtShaderCache", String.valueOf(dxmtShaderCache));
+     Files.createDirectories(file.getParent());
+     try (Writer writer = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
+       properties.store(writer, "Wine launch settings (TA Forever client, Mod Test > Wine settings)");
+     }
+   }
+ 
+-  /** The environment variables these settings stand for, in a stable order. Metal only applies on macOS. */
++  /** The environment variables these settings stand for, in a stable order. Metal and DXMT only apply on macOS. */
+   public Map<String, String> environment(boolean mac) {
+     Map<String, String> env = new LinkedHashMap<>();
+     switch (sync) {
+@@ -77,8 +98,30 @@
+     if (mac && metalHud) {
+       env.put("MTL_HUD_ENABLED", "1");
+     }
++    // DXMT (Direct3D 10/11 on Metal; variables as read by DXMT v0.80's d3d11.dll/winemetal). They only matter with a
++    // wine that has working DXMT and cnc-ddraw renderer=direct3d11; other wines ignore them.
++    if (mac && dxmtLog) {
++      createDirectory(dxmtLogDir());
++      env.put("DXMT_LOG_LEVEL", "info");
++      env.put("DXMT_LOG_PATH", dxmtLogDir().toString());
++    }
++    if (mac && metalFx) {
++      env.put("DXMT_METALFX_SPATIAL_SWAPCHAIN", "1");
++    }
++    if (mac && dxmtShaderCache) {
++      createDirectory(dxmtShaderCacheDir());
++      env.put("DXMT_SHADER_CACHE_PATH", dxmtShaderCacheDir().toString());
++    }
+     // advertiseAvx is kept in the file but never applied: with ROSETTA_ADVERTISE_AVX=1 the bundled wine's Mac driver
+     // fails to start ("Failed to start Cocoa app main loop") and TotalA.exe crashes at start-up.
+     return env;
+   }
++
++  private static void createDirectory(Path dir) {
++    try {
++      Files.createDirectories(dir);
++    } catch (IOException ignored) {
++      // DXMT then logs nowhere; the game still starts
++    }
++  }
+ }
+--- a/src/main/java/com/faforever/client/modtest/WineSettingsWindow.java
++++ b/src/main/java/com/faforever/client/modtest/WineSettingsWindow.java
+@@ -85,6 +85,9 @@
+   private CheckBox verticalSync;
+   private ComboBox<Choice> sync;
+   private CheckBox metalHud;
++  private CheckBox dxmtLog;
++  private CheckBox metalFx;
++  private CheckBox dxmtShaderCache;
+ 
+   // what was read, to write only real changes
+   String loadedVersion;
+@@ -219,8 +222,8 @@
+       verticalSync = check("vsync", yes(user.get(MAC_DRIVER, "AllowVerticalSync"), true));
+       row(graphics, "Allow vertical sync", verticalSync, "Mac Driver AllowVerticalSync.");
+     }
+-    Label notOffered = new Label("Not offered here: DXVK, DXMT, D3DMetal and DXR translate Direct3D 9-12; "
+-        + "TA draws with DirectDraw (through cnc-ddraw), and the bundled wine has none of them. "
++    Label notOffered = new Label("TA draws with DirectDraw through cnc-ddraw. Only cnc-ddraw's Direct3D 11 renderer "
++        + "uses a Direct3D translation layer (DXMT, below); DXVK, D3DMetal and DXR are not offered. "
+         + (mac ? "Advertise AVX to Rosetta is left out too: with it, wine's Mac driver fails to start and TA crashes." : ""));
+     notOffered.setWrapText(true);
+     notOffered.setStyle("-fx-opacity: 0.7;");
+@@ -232,7 +235,19 @@
+       metalHud = check("metalHud", launch.metalHud());
+       row(metal, "Metal HUD", metalHud, "Show Apple's Metal performance overlay in games (MTL_HUD_ENABLED). "
+           + "Applies from the next launch.");
+-      sections.getChildren().addAll(header("Metal"), metal);
++      Label dxmtStatus = new Label("Direct3D 11 / DXMT: " + dxmtStatus().text());
++      dxmtStatus.setWrapText(true);
++      dxmtStatus.setStyle("-fx-opacity: 0.8;");
++      dxmtLog = check("dxmtLog", launch.dxmtLog());
++      row(metal, "DXMT log", dxmtLog, "Write DXMT's log to " + WineLaunchSettings.dxmtLogDir()
++          + " (DXMT_LOG_LEVEL/DXMT_LOG_PATH). Files there mean Direct3D 11 really ran on Metal.");
++      metalFx = check("metalFx", launch.metalFx());
++      row(metal, "MetalFX upscaling", metalFx, "Upscale DXMT's output with MetalFX "
++          + "(DXMT_METALFX_SPATIAL_SWAPCHAIN). Only with cnc-ddraw's Direct3D 11 renderer and a DXMT-ready wine.");
++      dxmtShaderCache = check("dxmtShaderCache", launch.dxmtShaderCache());
++      row(metal, "Keep DXMT shader cache", dxmtShaderCache, "Store DXMT's compiled shaders in "
++          + WineLaunchSettings.dxmtShaderCacheDir() + " (DXMT_SHADER_CACHE_PATH).");
++      sections.getChildren().addAll(header("Metal"), dxmtStatus, metal);
+     }
+     ScrollPane scroll = new ScrollPane(sections);
+     scroll.setFitToWidth(true);
+@@ -355,11 +370,16 @@
+     if (version != null && version.equalsIgnoreCase(loadedVersion)) {
+       version = null;
+     }
+-    boolean launchChanged = dirty.contains("sync") || dirty.contains("metalHud");
++    boolean launchChanged = dirty.contains("sync") || dirty.contains("metalHud") || dirty.contains("dxmtLog")
++        || dirty.contains("metalFx") || dirty.contains("dxmtShaderCache");
++    WineLaunchSettings saved = WineLaunchSettings.load();
+     WineLaunchSettings launch = new WineLaunchSettings(
+         WineLaunchSettings.Sync.valueOf(sync.getValue().value()),
+-        metalHud != null ? metalHud.isSelected() : WineLaunchSettings.load().metalHud(),
+-        false);
++        metalHud != null ? metalHud.isSelected() : saved.metalHud(),
++        false,
++        dxmtLog != null ? dxmtLog.isSelected() : saved.dxmtLog(),
++        metalFx != null ? metalFx.isSelected() : saved.metalFx(),
++        dxmtShaderCache != null ? dxmtShaderCache.isSelected() : saved.dxmtShaderCache());
+     String newVersion = version;
+     stage.getScene().getRoot().setDisable(true);
+     Thread thread = new Thread(() -> {
+@@ -467,4 +487,10 @@
+       status.accept("Could not run wineserver -k: " + e.getMessage());
+     }
+   }
++
++  /** DXMT support of the wine the client runs (the last word of the configured wine command is the binary). */
++  private static com.faforever.client.fa.DxmtSupport.Status dxmtStatus() {
++    List<String> wine = WineCommand.wine();
++    return com.faforever.client.fa.DxmtSupport.detect(Path.of(wine.get(wine.size() - 1)));
++  }
+ }
+--- a/src/main/java/com/faforever/client/modtest/CncDdrawSettingsWindow.java
++++ b/src/main/java/com/faforever/client/modtest/CncDdrawSettingsWindow.java
+@@ -57,6 +57,7 @@
+ 
+   private static final List<String> PRESENTATIONS = List.of("Fullscreen", "Fullscreen Upscaled", "Borderless", "Windowed");
+   private static final List<String> RENDERERS = List.of("Automatic", "Direct3D 9", "OpenGL", "GDI");
++  static final String DIRECT3D_11 = "Direct3D 11";
+   private static final List<String> D3D9_FILTERS = List.of("Nearest neighbor", "Bilinear", "Bicubic (Catmull-Rom)", "Lanczos");
+   private static final List<String> BUILTIN_SHADERS = List.of("Nearest neighbor", "Bilinear", "Bicubic", "Lanczos", "xBR-lv2");
+   private static final List<String> GAME_SPEEDS = List.of("No limit", "Sync with monitor refresh rate",
+@@ -177,7 +178,10 @@
+ 
+     content.getChildren().add(tabs);
+     if (HostPlatform.isMac()) {
+-      Label mac = new Label("On macOS, the OpenGL renderer is the most reliable choice under wine.");
++      Label mac = new Label(CncDdraw.supportsDirect3d11(folder.resolve("ddraw.dll"))
++          ? "On macOS: Direct3D 11 reaches Metal when the wine has working DXMT (see Wine settings); otherwise "
++            + "OpenGL is the most reliable choice under wine."
++          : "On macOS, the OpenGL renderer is the most reliable choice under wine.");
+       mac.setWrapText(true);
+       mac.setStyle("-fx-opacity: 0.8;");
+       content.getChildren().add(mac);
+@@ -325,12 +329,18 @@
+     String current = raw("renderer") == null ? "auto" : raw("renderer").toLowerCase(Locale.ROOT);
+     List<String> renderers = new ArrayList<>(RENDERERS);
+     int index;
+-    if (current.equals("direct3d9on12")) {
++    boolean d3d11 = CncDdraw.supportsDirect3d11(folder.resolve("ddraw.dll")) || current.equals("direct3d11");
++    if (d3d11) {
++      renderers.add(DIRECT3D_11);
++    }
++    if (current.equals("direct3d11")) {
++      index = renderers.indexOf(DIRECT3D_11);
++    } else if (current.equals("direct3d9on12")) {
+       renderers.add("Direct3D 12 (9On12)");
+-      index = 4;
++      index = renderers.size() - 1;
+     } else if (current.equals("openglcore")) {
+       renderers.add("OpenGL Core");
+-      index = 4;
++      index = renderers.size() - 1;
+     } else if (current.startsWith("d")) {
+       index = 1;
+     } else if (current.startsWith("o")) {
+@@ -483,13 +493,7 @@
+     }
+     if (dirty.contains("renderer")) {
+       String value = renderer.getValue();
+-      writes.put("renderer", switch (renderer.getSelectionModel().getSelectedIndex()) {
+-        case 1 -> "direct3d9";
+-        case 2 -> "opengl";
+-        case 3 -> "gdi";
+-        case 4 -> "OpenGL Core".equals(value) ? "openglcore" : "direct3d9on12";
+-        default -> "auto";
+-      });
++      writes.put("renderer", rendererValue(value));
+     }
+     if (dirty.contains("shader")) {
+       writes.put("shader", shader.getValue());
+@@ -627,4 +631,20 @@
+       });
+     }
+   }
++
++  /** ddraw.ini's renderer value for a label in the Renderer list. */
++  static String rendererValue(String label) {
++    if (label == null) {
++      return "auto";
++    }
++    return switch (label) {
++      case "Direct3D 9" -> "direct3d9";
++      case DIRECT3D_11 -> "direct3d11";
++      case "OpenGL" -> "opengl";
++      case "GDI" -> "gdi";
++      case "OpenGL Core" -> "openglcore";
++      case "Direct3D 12 (9On12)" -> "direct3d9on12";
++      default -> "auto";
++    };
++  }
+ }
+--- a/src/main/java/com/faforever/client/modtest/CncDdraw.java
++++ b/src/main/java/com/faforever/client/modtest/CncDdraw.java
+@@ -43,6 +43,19 @@
+   }
+ 
+   /** Whether the ddraw.dll in {@code folder} is cnc-ddraw (its binary names the project). */
++  /** True when this cnc-ddraw build has the Direct3D 11 renderer (renderer=direct3d11; TA Forever's patched build). */
++  static boolean supportsDirect3d11(Path ddrawDll) {
++    if (!Files.isRegularFile(ddrawDll)) {
++      return false;
++    }
++    try {
++      String text = new String(Files.readAllBytes(ddrawDll), StandardCharsets.ISO_8859_1);
++      return text.contains("cnc-ddraw") && text.contains("direct3d11");
++    } catch (IOException e) {
++      return false;
++    }
++  }
++
+   static boolean isCncDdraw(Path ddrawDll) {
+     if (!Files.isRegularFile(ddrawDll)) {
+       return false;
+--- a/src/test/java/com/faforever/client/fa/WineSettingsParsingTest.java
++++ b/src/test/java/com/faforever/client/fa/WineSettingsParsingTest.java
+@@ -83,5 +83,16 @@
+ 
+     // ROSETTA_ADVERTISE_AVX crashes TA under the bundled wine, so an old "advertiseAvx=true" is never applied
+     assertEquals(Map.of(), new WineLaunchSettings(WineLaunchSettings.Sync.NONE, false, true).environment(true));
++
++    // DXMT options: saved, loaded, and applied on macOS only
++    WineLaunchSettings dxmt = new WineLaunchSettings(WineLaunchSettings.Sync.NONE, false, false, true, true, true);
++    dxmt.save(file);
++    assertEquals(dxmt, WineLaunchSettings.load(file));
++    Map<String, String> env = dxmt.environment(true);
++    assertEquals("info", env.get("DXMT_LOG_LEVEL"));
++    assertEquals(WineLaunchSettings.dxmtLogDir().toString(), env.get("DXMT_LOG_PATH"));
++    assertEquals("1", env.get("DXMT_METALFX_SPATIAL_SWAPCHAIN"));
++    assertEquals(WineLaunchSettings.dxmtShaderCacheDir().toString(), env.get("DXMT_SHADER_CACHE_PATH"));
++    assertEquals(Map.of(), dxmt.environment(false));
+   }
+ }
+--- a/src/test/java/com/faforever/client/modtest/CncDdrawIniTest.java
++++ b/src/test/java/com/faforever/client/modtest/CncDdrawIniTest.java
+@@ -108,4 +108,15 @@
+     org.junit.jupiter.api.Assertions.assertEquals("false", settings.get("ddraw", "toggle_upscaled"));
+     org.junit.jupiter.api.Assertions.assertEquals("opengl", settings.get("ddraw", "renderer"));
+   }
++
++  @Test
++  void direct3d11RendererIsDetectedAndMapped(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
++    java.nio.file.Path plain = java.nio.file.Files.writeString(dir.resolve("plain.dll"), "MZ cnc-ddraw opengl direct3d9");
++    java.nio.file.Path d3d11 = java.nio.file.Files.writeString(dir.resolve("d3d11.dll"), "MZ cnc-ddraw direct3d11");
++    org.junit.jupiter.api.Assertions.assertFalse(CncDdraw.supportsDirect3d11(plain));
++    org.junit.jupiter.api.Assertions.assertTrue(CncDdraw.supportsDirect3d11(d3d11));
++    org.junit.jupiter.api.Assertions.assertEquals("direct3d11", CncDdrawSettingsWindow.rendererValue("Direct3D 11"));
++    org.junit.jupiter.api.Assertions.assertEquals("opengl", CncDdrawSettingsWindow.rendererValue("OpenGL"));
++    org.junit.jupiter.api.Assertions.assertEquals("auto", CncDdrawSettingsWindow.rendererValue("Automatic"));
++  }
+ }
+--- a/build.gradle
++++ b/build.gradle
+@@ -250,6 +250,7 @@
+   include '**/modtest/WineSettingsWindowTest.java'
+   include '**/modtest/WineSetupWindowTest.java'
+   include '**/fa/GamePermissionsTest.java'
++  include '**/fa/DxmtSupportTest.java'
+   include '**/fa/WineSettingsParsingTest.java'
+   // Test base classes / shared utilities — required by tests in the
+   // included packages above. Don't include broken siblings of these.
+--- /dev/null
++++ b/src/main/java/com/faforever/client/fa/DxmtSupport.java
+@@ -0,0 +1,82 @@
++package com.faforever.client.fa;
++
++import java.io.IOException;
++import java.nio.charset.StandardCharsets;
++import java.nio.file.Files;
++import java.nio.file.Path;
++
++/**
++ * Whether a wine build can run Direct3D 10/11 on Metal through DXMT (github.com/3Shain/dxmt), which is what cnc-ddraw's
++ * renderer=direct3d11 needs to reach Metal on macOS. DXMT needs its DLLs in the wine (d3d11.dll and winemetal.dll for
++ * 32-bit programs, winemetal.so) and a Mac driver that exports its Metal view functions: DXMT's winemetal looks up
++ * {@code macdrv_functions} in winemac.so. CrossOver 24+ (and wines built from its source) export it; plain Gcenx/Heroic
++ * "DXMT" builds ship the DLLs without it, and DXMT then logs "no exported symbols needed by DXMT".
++ */
++public final class DxmtSupport {
++
++  public enum Status {
++    READY("DXMT ready: Direct3D 11 runs on Metal with this wine (use cnc-ddraw's Direct3D 11 renderer)."),
++    NO_METAL_EXPORTS("DXMT's files are in this wine, but its Mac driver lacks the Metal functions DXMT needs, so "
++        + "Direct3D 11 can't reach Metal (it needs a CrossOver 24+ based wine)."),
++    NOT_PRESENT("No DXMT in this wine: Direct3D 11 is translated by wine's own wined3d (OpenGL)."),
++    UNKNOWN("Could not tell whether this wine has DXMT.");
++
++    private final String text;
++
++    Status(String text) {
++      this.text = text;
++    }
++
++    public String text() {
++      return text;
++    }
++  }
++
++  private DxmtSupport() {
++  }
++
++  /** Checks the wine whose {@code bin/wine} (or {@code lib/wine/<arch>/wine} loader) is {@code wine}. */
++  public static Status detect(Path wine) {
++    Path libWine = libWine(wine);
++    if (libWine == null) {
++      return Status.UNKNOWN;
++    }
++    // CrossOver keeps DXMT beside wine in lib/dxmt instead of inside lib/wine
++    boolean dlls = hasDxmtDlls(libWine) || hasDxmtDlls(libWine.resolveSibling("dxmt"));
++    if (!dlls) {
++      return Status.NOT_PRESENT;
++    }
++    Path winemac = libWine.resolve("x86_64-unix/winemac.so");
++    try {
++      String text = new String(Files.readAllBytes(winemac), StandardCharsets.ISO_8859_1);
++      return text.contains("macdrv_functions") ? Status.READY : Status.NO_METAL_EXPORTS;
++    } catch (IOException e) {
++      return Status.UNKNOWN;
++    }
++  }
++
++  private static boolean hasDxmtDlls(Path dir) {
++    return Files.isRegularFile(dir.resolve("i386-windows/winemetal.dll"))
++        && Files.isRegularFile(dir.resolve("i386-windows/d3d11.dll"))
++        && Files.isRegularFile(dir.resolve("x86_64-unix/winemetal.so"));
++  }
++
++  /** {@code <wine>/lib/wine}, from {@code <wine>/bin/wine} or a loader inside {@code lib/wine/<arch>/}. */
++  static Path libWine(Path wine) {
++    if (wine == null) {
++      return null;
++    }
++    Path dir = wine.toAbsolutePath().getParent();
++    for (int i = 0; i < 4 && dir != null; i++, dir = dir.getParent()) {
++      Path candidate = dir.resolve("lib/wine");
++      if (Files.isDirectory(candidate.resolve("x86_64-unix"))) {
++        return candidate;
++      }
++      if (dir.getFileName() != null && dir.getFileName().toString().equals("wine")
++          && Files.isDirectory(dir.resolve("x86_64-unix"))) {
++        return dir;
++      }
++    }
++    return null;
++  }
++}
+--- /dev/null
++++ b/src/test/java/com/faforever/client/fa/DxmtSupportTest.java
+@@ -0,0 +1,46 @@
++package com.faforever.client.fa;
++
++import org.junit.jupiter.api.Test;
++import org.junit.jupiter.api.io.TempDir;
++
++import java.nio.file.Files;
++import java.nio.file.Path;
++
++import static org.junit.jupiter.api.Assertions.assertEquals;
++
++class DxmtSupportTest {
++
++  private static Path wine(Path root, boolean dxmtDlls, String winemacContent) throws Exception {
++    Path bin = Files.createDirectories(root.resolve("wine/bin"));
++    Path lib = root.resolve("wine/lib/wine");
++    Files.createDirectories(lib.resolve("i386-windows"));
++    Files.createDirectories(lib.resolve("x86_64-unix"));
++    Files.writeString(lib.resolve("x86_64-unix/winemac.so"), winemacContent);
++    if (dxmtDlls) {
++      Files.writeString(lib.resolve("i386-windows/d3d11.dll"), "MZ");
++      Files.writeString(lib.resolve("i386-windows/winemetal.dll"), "MZ");
++      Files.writeString(lib.resolve("x86_64-unix/winemetal.so"), "x");
++    }
++    return Files.writeString(bin.resolve("wine"), "#!");
++  }
++
++  @Test
++  void readyNeedsDllsAndMacDriverExports(@TempDir Path dir) throws Exception {
++    assertEquals(DxmtSupport.Status.READY,
++        DxmtSupport.detect(wine(dir.resolve("cx"), true, "....macdrv_functions....")));
++    assertEquals(DxmtSupport.Status.NO_METAL_EXPORTS,
++        DxmtSupport.detect(wine(dir.resolve("heroic"), true, "....macdrv_get_cocoa_view....")));
++    assertEquals(DxmtSupport.Status.NOT_PRESENT,
++        DxmtSupport.detect(wine(dir.resolve("plain"), false, "....")));
++    // CrossOver layout: DXMT in lib/dxmt next to lib/wine
++    Path cx = wine(dir.resolve("crossover"), false, "....macdrv_functions....");
++    Path dxmt = dir.resolve("crossover/wine/lib/dxmt");
++    Files.createDirectories(dxmt.resolve("i386-windows"));
++    Files.createDirectories(dxmt.resolve("x86_64-unix"));
++    Files.writeString(dxmt.resolve("i386-windows/d3d11.dll"), "MZ");
++    Files.writeString(dxmt.resolve("i386-windows/winemetal.dll"), "MZ");
++    Files.writeString(dxmt.resolve("x86_64-unix/winemetal.so"), "x");
++    assertEquals(DxmtSupport.Status.READY, DxmtSupport.detect(cx));
++    assertEquals(DxmtSupport.Status.UNKNOWN, DxmtSupport.detect(dir.resolve("nowhere/wine")));
++  }
++}
