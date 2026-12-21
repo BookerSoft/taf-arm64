@@ -153,21 +153,39 @@ if [ ! -f "$WORK/winetricks-$WINETRICKS_TAG.tar.gz" ]; then
     "https://github.com/Winetricks/winetricks/archive/refs/tags/$WINETRICKS_TAG.tar.gz"
 fi
 check_sha256 "$WORK/winetricks-$WINETRICKS_TAG.tar.gz" "$WINETRICKS_SHA256"
-# directplay (and other verbs) unpack .cab files with cabextract. Use the build machine's (e.g. Homebrew's), as long as
-# it only links system libraries, so the app does not need Homebrew.
+# directplay (and other verbs) unpack .cab files with cabextract. Use the build machine's (e.g. Homebrew's) when it is
+# built for $ARCH and only links system libraries, so the app does not need Homebrew. Otherwise (e.g. an Intel app built
+# on Apple Silicon, whose Homebrew cabextract is arm64: "Bad CPU type in executable" on an Intel Mac) build one for $ARCH
+# from the cabextract source release (checksum checked).
+CABEXTRACT_VERSION="1.12"
+CABEXTRACT_SHA256="8f39ad5f9c076b9c62c67dea4f8649e75dcc16899a2d8122ca32ba68262cb713"
 CABEXTRACT="$(command -v cabextract || true)"
 if [ -n "$CABEXTRACT" ]; then
   CABEXTRACT="$(cd "$(dirname "$CABEXTRACT")" && pwd -P)/$(basename "$CABEXTRACT")"
   CABEXTRACT="$(readlink -f "$CABEXTRACT" 2>/dev/null || echo "$CABEXTRACT")"
-  if otool -L "$CABEXTRACT" | tail -n +2 | grep -v -q -E '^\s*/usr/lib/|^\s*/System/'; then
-    echo "    ($CABEXTRACT links non-system libraries; not bundling it)"
+  if ! lipo -archs "$CABEXTRACT" 2>/dev/null | tr ' ' '\n' | grep -qx "$ARCH"; then
+    echo "    ($CABEXTRACT is $(lipo -archs "$CABEXTRACT" 2>/dev/null), not $ARCH; building one)"
     CABEXTRACT=""
-  else
-    echo "    cabextract: $CABEXTRACT ($("$CABEXTRACT" --version 2>/dev/null | head -1))"
+  elif otool -L "$CABEXTRACT" | tail -n +2 | grep -v -q -E '^\s*/usr/lib/|^\s*/System/'; then
+    echo "    ($CABEXTRACT links non-system libraries; building one)"
+    CABEXTRACT=""
   fi
-else
-  echo "    (no cabextract on this machine: brew install cabextract; the app then needs one at run time)"
 fi
+if [ -z "$CABEXTRACT" ]; then
+  CAB_TGZ="$WORK/cabextract-$CABEXTRACT_VERSION.tar.gz"
+  CAB_BUILD="$WORK/cabextract-$CABEXTRACT_VERSION-$ARCH"
+  if [ ! -x "$CAB_BUILD/cabextract" ]; then
+    [ -f "$CAB_TGZ" ] || curl -fL --retry 3 -o "$CAB_TGZ" "https://www.cabextract.org.uk/cabextract-$CABEXTRACT_VERSION.tar.gz"
+    check_sha256 "$CAB_TGZ" "$CABEXTRACT_SHA256"
+    rm -rf "$CAB_BUILD"; mkdir -p "$CAB_BUILD"
+    tar -xzf "$CAB_TGZ" -C "$CAB_BUILD" --strip-components 1
+    ( cd "$CAB_BUILD" && ./configure --host="$ARCH-apple-darwin" CC="clang -arch $ARCH -mmacosx-version-min=11.0" >/dev/null \
+        && make -j"$(sysctl -n hw.ncpu)" >/dev/null ) || { echo "Building cabextract for $ARCH failed." >&2; exit 1; }
+  fi
+  CABEXTRACT="$CAB_BUILD/cabextract"
+fi
+lipo -archs "$CABEXTRACT" | tr ' ' '\n' | grep -qx "$ARCH" || { echo "$CABEXTRACT is not built for $ARCH." >&2; exit 1; }
+echo "    cabextract: $CABEXTRACT ($(lipo -archs "$CABEXTRACT"))"
 
 # ---------------------------------------------------------------- 4. assemble
 echo "==> Assembling $APP"
@@ -336,7 +354,9 @@ if [ ! -f "$DPLAYX" ] || [ "$(dd if="$DPLAYX" bs=1 skip=64 count=16 2>/dev/null)
   [ -x "$WINETRICKS" ] || WINETRICKS="$(command -v winetricks || ls /opt/homebrew/bin/winetricks /usr/local/bin/winetricks 2>/dev/null | head -1)"
   if [ -n "$WINETRICKS" ]; then
     echo "--- installing DirectPlay into $WINEPREFIX with $WINETRICKS"
-    PATH="$RES/winetricks:$(dirname "$WINE"):/opt/homebrew/bin:/usr/local/bin:$PATH" WINE="$WINE" WINESERVER="$(dirname "$WINE")/wineserver" \
+    # Homebrew's own prefix first (/usr/local on Intel), so an arm64 tool copied to /opt/homebrew is not picked there
+    if [ "$(uname -m)" = x86_64 ]; then BREW_BIN="/usr/local/bin:/opt/homebrew/bin"; else BREW_BIN="/opt/homebrew/bin:/usr/local/bin"; fi
+    PATH="$RES/winetricks:$(dirname "$WINE"):$BREW_BIN:$PATH" WINE="$WINE" WINESERVER="$(dirname "$WINE")/wineserver" \
       "$WINETRICKS" -q directplay || echo "--- winetricks directplay failed (exit $?)"
   else
     echo "--- DirectPlay is not installed in $WINEPREFIX and winetricks was not found (brew install winetricks cabextract)"
