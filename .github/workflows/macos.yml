@@ -1,8 +1,9 @@
 # Builds "TA Forever.app" for Apple Silicon (arm64) and Intel (x86_64) Macs with packaging/macos/make-app.sh.
 #
 # The bundled wine is the FOSS CrossOver 26.3.0 wine + DXMT (tools/macos/build-cx-wine.sh). It is x86_64 for both
-# apps (native on Intel, Rosetta 2 on Apple Silicon), so it is built once, on an Intel runner, and cached: the first
-# run (or a change to build-cx-wine.sh) takes a couple of hours, later runs reuse it.
+# apps (native on Intel, Rosetta 2 on Apple Silicon), so it is built once and cached: the first run (or a change to
+# build-cx-wine.sh) takes a couple of hours, later runs reuse it. It is built on an Apple Silicon runner, as on the
+# Macs: Homebrew no longer has Intel bottles, so mingw-w64 would have to be compiled from source on an Intel runner.
 #
 # The apps are ad-hoc signed, not notarized: after unzipping, right-click > Open the first time (or
 # `xattr -dr com.apple.quarantine "TA Forever.app"`).
@@ -31,11 +32,14 @@ env:
 
 jobs:
   wine:
-    name: CrossOver wine + DXMT (x86_64)
-    runs-on: macos-15-intel
+    name: CrossOver wine + DXMT (x86_64, built on arm64)
+    runs-on: macos-15
     timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
+
+      - name: Rosetta 2
+        run: /usr/bin/arch -x86_64 /usr/bin/true 2>/dev/null || softwareupdate --install-rosetta --agree-to-license
 
       - name: Restore cached wine build
         id: cache
