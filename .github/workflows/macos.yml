@@ -1,0 +1,151 @@
+# Builds "TA Forever.app" for Apple Silicon (arm64) and Intel (x86_64) Macs with packaging/macos/make-app.sh.
+#
+# The bundled wine is the FOSS CrossOver 26.3.0 wine + DXMT (tools/macos/build-cx-wine.sh). It is x86_64 for both
+# apps (native on Intel, Rosetta 2 on Apple Silicon), so it is built once, on an Intel runner, and cached: the first
+# run (or a change to build-cx-wine.sh) takes a couple of hours, later runs reuse it.
+#
+# The apps are ad-hoc signed, not notarized: after unzipping, right-click > Open the first time (or
+# `xattr -dr com.apple.quarantine "TA Forever.app"`).
+
+name: macOS app
+
+on:
+  push:
+    branches: [ main, ci-macos, 'fix-macos-*' ]
+    paths:
+      - 'src/**'
+      - 'build.gradle'
+      - 'settings.gradle'
+      - 'gradle/**'
+      - 'packaging/macos/**'
+      - 'tools/macos/build-cx-wine.sh'
+      - '.github/workflows/macos.yml'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'App version (default: today, e.g. 2026.12.21)'
+        required: false
+
+env:
+  CX_SOURCES_URL: https://media.codeweavers.com/pub/crossover/source/crossover-sources-26.3.0.tar.gz
+
+jobs:
+  wine:
+    name: CrossOver wine + DXMT (x86_64)
+    runs-on: macos-15-intel
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore cached wine build
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ~/wine-build/install
+          key: cx-wine-26.3.0-dxmt-0.80-${{ hashFiles('tools/macos/build-cx-wine.sh') }}
+
+      - name: Install build tools
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: brew install bison flex pkgconf mingw-w64 lld cmake
+
+      - name: Download CrossOver sources
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: curl -fL --retry 3 -o "$RUNNER_TEMP/crossover-sources-26.3.0.tar.gz" "$CX_SOURCES_URL"
+
+      - name: Build wine
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          SRC_TGZ: ${{ runner.temp }}/crossover-sources-26.3.0.tar.gz
+        run: |
+          tools/macos/build-cx-wine.sh "$HOME/wine-build" > "$RUNNER_TEMP/wine-build.log" 2>&1 || {
+            tail -200 "$RUNNER_TEMP/wine-build.log"; exit 1; }
+          tail -20 "$RUNNER_TEMP/wine-build.log"
+
+      - name: Strip debug info
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          W="$HOME/wine-build/install"
+          find "$W/lib/wine/i386-windows" -type f \( -name '*.dll' -o -name '*.exe' -o -name '*.drv' -o -name '*.sys' \) \
+            -exec i686-w64-mingw32-strip --strip-debug {} + || true
+          find "$W/lib/wine/x86_64-windows" -type f \( -name '*.dll' -o -name '*.exe' -o -name '*.drv' -o -name '*.sys' \) \
+            -exec x86_64-w64-mingw32-strip --strip-debug {} + || true
+          find "$W/lib" "$W/bin" -type f \( -name '*.so' -o -name '*.dylib' -o -perm -u+x \) -exec strip -S {} + 2>/dev/null || true
+          du -sh "$W"
+
+      - name: Pack wine
+        run: tar -czf "$RUNNER_TEMP/cx-wine.tar.gz" -C "$HOME/wine-build" install
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cx-wine
+          path: ${{ runner.temp }}/cx-wine.tar.gz
+          retention-days: 3
+          compression-level: 0
+
+  app:
+    name: TA Forever.app (${{ matrix.arch }})
+    needs: wine
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+          - arch: x86_64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 20
+        id: jdk
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 20.0.2+9
+          cache: gradle
+
+      - name: Rosetta 2 (Apple Silicon)
+        if: matrix.arch == 'arm64'
+        run: /usr/bin/arch -x86_64 /usr/bin/true 2>/dev/null || softwareupdate --install-rosetta --agree-to-license
+
+      - name: cabextract (bundled for winetricks)
+        run: brew install cabextract
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: cx-wine
+          path: ${{ runner.temp }}
+
+      - name: Unpack wine
+        run: mkdir -p "$RUNNER_TEMP/cx-wine" && tar -xzf "$RUNNER_TEMP/cx-wine.tar.gz" -C "$RUNNER_TEMP/cx-wine"
+
+      - name: Version
+        id: version
+        run: |
+          v="${{ github.event.inputs.version }}"
+          [ -n "$v" ] || v="$(date -u +%Y.%-m.%-d)"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      - name: Build app
+        env:
+          BUILD_JAVA_HOME: ${{ steps.jdk.outputs.path }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          chmod +x gradlew packaging/macos/make-app.sh
+          packaging/macos/make-app.sh --arch ${{ matrix.arch }} --jre 20 --wine cx \
+            --cx-wine-dir "$RUNNER_TEMP/cx-wine/install" --version "${{ steps.version.outputs.version }}"
+          lipo -archs "build/macos/TA Forever.app/Contents/Resources/jre/Contents/Home/bin/java" || true
+
+      - name: Zip app
+        run: |
+          cd build/macos
+          ditto -c -k --sequesterRsrc --keepParent "TA Forever.app" \
+            "$RUNNER_TEMP/TA-Forever-${{ steps.version.outputs.version }}-macos-${{ matrix.arch }}.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TA-Forever-${{ steps.version.outputs.version }}-macos-${{ matrix.arch }}
+          path: ${{ runner.temp }}/TA-Forever-*.zip
+          compression-level: 0

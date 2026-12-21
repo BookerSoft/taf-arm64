@@ -1,21 +1,24 @@
 #!/bin/bash
-# Builds CodeWeavers' FOSS CrossOver wine (26.3.0 sources) as an x86_64 (Rosetta) wow64 wine for TA Forever, with
+# Builds CodeWeavers' FOSS CrossOver wine (26.3.0 sources) as an x86_64 (native on Intel, Rosetta on Apple Silicon) wow64 wine for TA Forever, with
 # DXMT v0.80 added as builtin DLLs, so cnc-ddraw's Direct3D 11 renderer reaches Metal without the CrossOver app.
 # CrossOver's winemac.drv already exports macdrv_functions (dlls/winemac.drv/d3dmetal.c), which DXMT needs.
 #
 # Usage: build-cx-wine.sh [WORKDIR]     (default /Volumes/untitled/wine-build; log: WORKDIR/build.log)
-# Needs: Xcode command line tools, Homebrew bison flex pkgconf mingw-w64 lld (arm64 Homebrew is fine: they only run
+# Needs: Xcode command line tools, Homebrew bison flex pkgconf mingw-w64 lld (arm64 or Intel Homebrew: they only run
 # on the build machine). Only x86_64 dependency built here: FreeType (from CrossOver's own sources).
 set -euo pipefail
 
 W="${1:-/Volumes/untitled/wine-build}"
-SRC_TGZ="$HOME/Git-projects/taf-arm64/wine-build-src/crossover-sources-26.3.0.tar.gz"
+SRC_TGZ="${SRC_TGZ:-$HOME/Git-projects/taf-arm64/wine-build-src/crossover-sources-26.3.0.tar.gz}"
+# Official copy: https://media.codeweavers.com/pub/crossover/source/crossover-sources-26.3.0.tar.gz
 SRC_SHA256=ac99c8ca4b3848f3e81784135f023df266b61c2345726ea55a50b3e030dd6872
 DXMT_URL=https://github.com/3Shain/dxmt/releases/download/v0.80/dxmt-v0.80-builtin.tar.gz
 DXMT_SHA256=8f260e36b5739e68f3bad613381441385c4dc7b85b78ba8de653d5a6a264529d
 JOBS="${JOBS:-$(sysctl -n hw.ncpu)}"
 
-export PATH="/opt/homebrew/opt/bison/bin:/opt/homebrew/opt/flex/bin:/opt/homebrew/bin:$PATH"
+# Homebrew is /opt/homebrew on Apple Silicon and /usr/local on Intel
+BREW="$(brew --prefix 2>/dev/null || echo /opt/homebrew)"
+export PATH="$BREW/opt/bison/bin:$BREW/opt/flex/bin:$BREW/bin:$PATH"
 export CC="clang -arch x86_64" CXX="clang++ -arch x86_64" OBJC="clang -arch x86_64"
 export MACOSX_DEPLOYMENT_TARGET=11.0
 step() { echo; echo "=== $(date '+%H:%M:%S') $*"; }

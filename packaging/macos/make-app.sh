@@ -1,14 +1,14 @@
 #!/bin/bash
-# Builds a self-contained "TA Forever.app" for Apple Silicon (arm64) Macs:
-#   - the TAF client built with -PjavafxPlatform=mac-aarch64 (JavaFX arm64 natives)
-#   - an arm64 Temurin JRE (from the Adoptium API, SHA-256 checked)
+# Builds a self-contained "TA Forever.app" for Apple Silicon (arm64, default on an arm64 Mac) or Intel (x86_64) Macs:
+#   - the TAF client built with -PjavafxPlatform=mac-aarch64 or mac (JavaFX natives for that CPU)
+#   - a Temurin JRE for that CPU (from the Adoptium API, SHA-256 checked)
 #   - wine, which runs the Windows helpers (faf-uid.exe, gpgnet4ta.exe, maptool.exe, talauncher.exe) and
 #     TotalA.exe, x86_64 under Rosetta 2. Default (--wine cx): the FOSS CrossOver wine with DXMT built by
 #     tools/build-cx-wine.sh (its install dir: --cx-wine-dir), so cnc-ddraw's Direct3D 11 renderer reaches Metal.
 #     --wine gcenx: the latest Gcenx wine-staging build (github.com/Gcenx/macOS_Wine_builds) instead.
 #
 # Usage (from the repository root, on macOS):
-#   packaging/macos/make-app.sh [--version 2026.12.1] [--jre 21] [--out build/macos] [--skip-build]
+#   packaging/macos/make-app.sh [--version 2026.12.1] [--arch arm64|x86_64] [--jre 21] [--out build/macos] [--skip-build]
 #                               [--wine cx|gcenx] [--cx-wine-dir /Volumes/untitled/wine-build/install]
 #
 # Building needs a JDK 19 or 20 (the Gradle 8.3 wrapper does not run on 21+). Set BUILD_JAVA_HOME, or the
@@ -22,6 +22,7 @@ OUT="build/macos"
 SKIP_BUILD=false
 WINE_KIND="cx"
 CX_WINE_DIR="/Volumes/untitled/wine-build/install"
+ARCH="$(uname -m)"
 APP_NAME="TA Forever"
 BUNDLE_ID="com.taforever.client"
 
@@ -32,6 +33,7 @@ while [ $# -gt 0 ]; do
     --out) OUT="$2"; shift 2 ;;
     --skip-build) SKIP_BUILD=true; shift ;;
     --wine) WINE_KIND="$2"; shift 2 ;;
+    --arch) ARCH="$2"; shift 2 ;;
     --cx-wine-dir) CX_WINE_DIR="$2"; shift 2 ;;
     -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
@@ -40,6 +42,13 @@ done
 
 [ "$(uname -s)" = "Darwin" ] || { echo "Run this on macOS." >&2; exit 1; }
 [ -f build.gradle ] || { echo "Run this from the repository root." >&2; exit 1; }
+
+case "$ARCH" in
+  arm64|aarch64) ARCH=arm64; JAVAFX_PLATFORM=mac-aarch64; JRE_ARCH=aarch64 ;;
+  x86_64|x64|intel) ARCH=x86_64; JAVAFX_PLATFORM=mac; JRE_ARCH=x64 ;;
+  *) echo "Unknown --arch $ARCH (arm64 or x86_64)" >&2; exit 2 ;;
+esac
+echo "==> Building for $ARCH (JavaFX $JAVAFX_PLATFORM, JRE $JRE_ARCH)"
 
 REPO="$(pwd)"
 WORK="$REPO/$OUT/work"
@@ -81,24 +90,24 @@ if [ "$SKIP_BUILD" = false ]; then
   fi
   [ -n "$BUILD_JAVA_HOME" ] || { echo "Need a JDK 19/20 to build; set BUILD_JAVA_HOME." >&2; exit 1; }
   echo "==> Building client with $BUILD_JAVA_HOME"
-  JAVA_HOME="$BUILD_JAVA_HOME" ./gradlew -Pversion="$VERSION" -PjavafxPlatform=mac-aarch64 installDist --no-daemon
+  JAVA_HOME="$BUILD_JAVA_HOME" ./gradlew -Pversion="$VERSION" -PjavafxPlatform="$JAVAFX_PLATFORM" installDist --no-daemon
 fi
 DIST="$REPO/build/install/downlords-faf-client"
 NATIVE="$REPO/build/resources/native"
 [ -d "$DIST" ] && [ -d "$NATIVE" ] || { echo "No build output in $DIST / $NATIVE." >&2; exit 1; }
 # installDist puts the jars either directly in $DIST or in $DIST/lib
 if [ -d "$DIST/lib" ]; then JARS="$DIST/lib"; else JARS="$DIST"; fi
-ls "$JARS"/javafx-graphics-*-mac-aarch64.jar >/dev/null 2>&1 || {
-  echo "The build is not mac-aarch64 (no javafx-graphics-*-mac-aarch64.jar). Rebuild without --skip-build." >&2; exit 1; }
+ls "$JARS"/javafx-graphics-*-"$JAVAFX_PLATFORM".jar >/dev/null 2>&1 || {
+  echo "The build is not $JAVAFX_PLATFORM (no javafx-graphics-*-$JAVAFX_PLATFORM.jar). Rebuild without --skip-build." >&2; exit 1; }
 
 # ---------------------------------------------------------------- 2. JRE
-echo "==> Temurin $JRE_FEATURE JRE (mac/aarch64)"
-curl -fsSL "https://api.adoptium.net/v3/assets/latest/$JRE_FEATURE/hotspot?architecture=aarch64&image_type=jre&os=mac&vendor=eclipse" \
+echo "==> Temurin $JRE_FEATURE JRE (mac/$JRE_ARCH)"
+curl -fsSL "https://api.adoptium.net/v3/assets/latest/$JRE_FEATURE/hotspot?architecture=$JRE_ARCH&image_type=jre&os=mac&vendor=eclipse" \
   -o "$WORK/jre.json"
 JRE_URL="$(json_eval "$WORK/jre.json" "j.filter(function(a){return a.binary.package.name.match(/\\.tar\\.gz\$/)})[0].binary.package.link")"
 JRE_SHA="$(json_eval "$WORK/jre.json" "j.filter(function(a){return a.binary.package.name.match(/\\.tar\\.gz\$/)})[0].binary.package.checksum")"
 JRE_NAME="$(json_eval "$WORK/jre.json" "j[0].release_name")"
-[ -n "$JRE_URL" ] || { echo "No Temurin $JRE_FEATURE JRE for mac/aarch64 found." >&2; exit 1; }
+[ -n "$JRE_URL" ] || { echo "No Temurin $JRE_FEATURE JRE for mac/$JRE_ARCH found." >&2; exit 1; }
 if [ ! -f "$WORK/jre-$JRE_NAME.tar.gz" ]; then
   curl -fL --retry 3 -o "$WORK/jre-$JRE_NAME.tar.gz" "$JRE_URL"
 fi
@@ -112,7 +121,7 @@ if [ "$WINE_KIND" = cx ]; then
   grep -q -a macdrv_functions "$CX_WINE_DIR/lib/wine/x86_64-unix/winemac.so" \
     || { echo "$CX_WINE_DIR's winemac.so lacks macdrv_functions (DXMT could not present)." >&2; exit 1; }
   [ -f "$CX_WINE_DIR/lib/wine/i386-windows/winemetal.dll" ] || { echo "No DXMT in $CX_WINE_DIR." >&2; exit 1; }
-  WINE_TAG="crossover-sources-26.3.0 ($("$CX_WINE_DIR/bin/wine" --version 2>/dev/null)) + DXMT v0.80"
+  WINE_TAG="crossover-sources-26.3.0 ($("$CX_WINE_DIR/bin/wine" --version 2>/dev/null || echo "wine 11")) + DXMT v0.80"
   echo "    $WINE_TAG"
 else
 echo "==> Latest Gcenx wine-staging"
@@ -253,7 +262,7 @@ cat > "$CONTENTS/Info.plist" <<PLIST
   <key>CFBundleExecutable</key><string>taf-client</string>
   <key>CFBundleIconFile</key><string>taf.icns</string>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
-  <key>LSArchitecturePriority</key><array><string>arm64</string></array>
+  <key>LSArchitecturePriority</key><array><string>$ARCH</string></array>
   <key>NSHighResolutionCapable</key><true/>
 </dict>
 </plist>
