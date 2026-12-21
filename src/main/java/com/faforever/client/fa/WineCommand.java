@@ -41,19 +41,28 @@ public final class WineCommand {
   /**
    * The wine command with the player's launch settings ({@link WineLaunchSettings}: sync mode, Metal HUD, ...) put in
    * front as {@code /usr/bin/env NAME=value}, so every launch through here gets them.
+   *
+   * <p>macOS strips {@code DYLD_*} variables from the environment of system binaries such as /usr/bin/env (System
+   * Integrity Protection), and the bundled wine finds its own FreeType through {@code DYLD_FALLBACK_LIBRARY_PATH},
+   * which the app's launcher sets. So the client's {@code DYLD_*} variables are passed to env as arguments too.
    */
   public static List<String> get() {
-    List<String> wine = wine();
-    if (!HostPlatform.runsExeThroughWine()) {
-      return wine;
-    }
-    java.util.Map<String, String> env = WineLaunchSettings.load().environment(HostPlatform.isMac());
-    if (env.isEmpty()) {
+    return withSettings(wine(), WineLaunchSettings.load().environment(HostPlatform.isMac()), System.getenv(),
+        HostPlatform.runsExeThroughWine());
+  }
+
+  static List<String> withSettings(List<String> wine, java.util.Map<String, String> settings,
+                                   java.util.Map<String, String> clientEnv, boolean throughWine) {
+    if (!throughWine || settings.isEmpty()) {
       return wine;
     }
     List<String> command = new java.util.ArrayList<>();
     command.add("/usr/bin/env");
-    env.forEach((name, value) -> command.add(name + "=" + value));
+    clientEnv.entrySet().stream()
+        .filter(e -> e.getKey().startsWith("DYLD_") && !settings.containsKey(e.getKey()))
+        .sorted(java.util.Map.Entry.comparingByKey())
+        .forEach(e -> command.add(e.getKey() + "=" + e.getValue()));
+    settings.forEach((name, value) -> command.add(name + "=" + value));
     command.addAll(wine);
     return command;
   }
