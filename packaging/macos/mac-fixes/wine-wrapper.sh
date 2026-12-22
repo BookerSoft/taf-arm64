@@ -32,6 +32,7 @@ PAUSEKEY="$HOME/.taforever/mac-fixes/pausekey/taf-input.exe"
 case "$1" in
   *gpgnet4ta.exe|*[Tt]otal[Aa].exe|*TOTALA.EXE)
     if [ -f "$PAUSEKEY" ]; then
+      [ -x "$(dirname "$PAUSEKEY")/list-mice.sh" ] && "$(dirname "$PAUSEKEY")/list-mice.sh" > "$(dirname "$PAUSEKEY")/mice.txt" 2>/dev/null
       PK_ARGS=(); [ "${TAF_INPUT_LOG:-0}" = 1 ] && PK_ARGS=(--log)
       (cd "$(dirname "$PAUSEKEY")" && nohup "$REAL" "$PAUSEKEY" "${PK_ARGS[@]}" >/dev/null 2>&1 &)
     fi ;;

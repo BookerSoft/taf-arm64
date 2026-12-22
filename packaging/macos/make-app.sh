@@ -281,7 +281,7 @@ else
   command -v i686-w64-mingw32-gcc >/dev/null || { echo "Need i686-w64-mingw32-gcc for taf-input.exe (brew install mingw-w64), or set TAF_INPUT_EXE." >&2; exit 1; }
   i686-w64-mingw32-gcc -O2 -s -Wall -mwindows -static -o "$RES/mac-fixes/pausekey/taf-input.exe" "$FIXES/taf-input.c" -lcomctl32
 fi
-cp "$FIXES/taf-input.ini" "$FIXES/taf-input.c" "$RES/mac-fixes/pausekey/"
+cp "$FIXES/taf-input.ini" "$FIXES/taf-input.c" "$FIXES/list-mice.sh" "$RES/mac-fixes/pausekey/"
 FIX_JDK="${BUILD_JAVA_HOME:-$(/usr/libexec/java_home -v 20 2>/dev/null || /usr/libexec/java_home -v 19 2>/dev/null || true)}"
 [ -x "$FIX_JDK/bin/javac" ] || { echo "Need a JDK (BUILD_JAVA_HOME) to build taf-mousebuttons.jar." >&2; exit 1; }
 rm -rf "$WORK/mousebuttons"; mkdir -p "$WORK/mousebuttons/classes/META-INF"
@@ -412,6 +412,12 @@ if [ -f "$PK_SRC/taf-input.exe" ]; then
   mkdir -p "$PK_DIR"
   cmp -s "$PK_SRC/taf-input.exe" "$PK_DIR/taf-input.exe" || { cp "$PK_SRC/taf-input.exe" "$PK_DIR/"; echo "--- installed $PK_DIR/taf-input.exe"; }
   [ -f "$PK_DIR/taf-input.ini" ] || cp "$PK_SRC/taf-input.ini" "$PK_DIR/"
+  # the mice macOS sees, for the helper's settings window (wine only knows its own virtual mouse)
+  if [ -f "$PK_SRC/list-mice.sh" ]; then
+    cp "$PK_SRC/list-mice.sh" "$PK_DIR/"; chmod 755 "$PK_DIR/list-mice.sh"
+    "$PK_DIR/list-mice.sh" > "$PK_DIR/mice.txt" 2>/dev/null || true
+    echo "--- mice: $(tr '\n' ';' < "$PK_DIR/mice.txt")"
+  fi
 fi
 
 # The client resolves lib/ and natives/ relative to the working directory
