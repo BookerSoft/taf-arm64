@@ -256,6 +256,33 @@ winetricks $WINETRICKS_TAG (LGPL-2.1+, https://github.com/Winetricks/winetricks,
 cabextract $( [ -n "$CABEXTRACT" ] && "$CABEXTRACT" --version 2>/dev/null | head -1 ) (GPL-3.0+, source: https://www.cabextract.org.uk/)
 README
 
+# ---------------------------------------------------------------- 4b. mac fixes (packaging/macos/mac-fixes)
+# The fixes first made by hand on the Mac mini (~/.taforever/mac-fixes/reapply.sh), built into every app:
+#  - bin/wine becomes wine-wrapper.sh (the real binary is wine.real): rewrites --gamepath on external volumes to the
+#    prefix's drive letter, and starts the TA input helper beside gpgnet4ta.exe
+#  - lib/wine/x86_64-unix/libfreetype.6.dylib -> ../../libfreetype.6.dylib, so wine finds FreeType without DYLD_*
+#  - taf-input.exe (built here from taf-input.c with mingw): mouse buttons (middle, side buttons, side+click chords)
+#    -> keys, and Cmd+P -> Pause; the launcher installs it into ~/.taforever/mac-fixes/pausekey with taf-input.ini
+#  - taf-mousebuttons.jar in lib/: a "Mouse buttons…" button next to "Wine settings" that opens the helper's settings
+FIXES="$REPO/packaging/macos/mac-fixes"
+echo "==> Mac fixes (wine wrapper, FreeType link, mouse buttons helper)"
+if [ "$WINE_KIND" = cx ]; then
+  WB="$RES/wine/$WINE_APP/Contents/Resources/wine/bin"
+  mv "$WB/wine" "$WB/wine.real"
+  cp "$FIXES/wine-wrapper.sh" "$WB/wine"; chmod 755 "$WB/wine"
+  ln -sfn ../../libfreetype.6.dylib "$RES/wine/$WINE_APP/Contents/Resources/wine/lib/wine/x86_64-unix/libfreetype.6.dylib"
+fi
+command -v i686-w64-mingw32-gcc >/dev/null || { echo "Need i686-w64-mingw32-gcc for taf-input.exe (brew install mingw-w64)." >&2; exit 1; }
+mkdir -p "$RES/mac-fixes/pausekey"
+i686-w64-mingw32-gcc -O2 -s -Wall -mwindows -static -o "$RES/mac-fixes/pausekey/taf-input.exe" "$FIXES/taf-input.c" -lcomctl32
+cp "$FIXES/taf-input.ini" "$FIXES/taf-input.c" "$RES/mac-fixes/pausekey/"
+FIX_JDK="${BUILD_JAVA_HOME:-$(/usr/libexec/java_home -v 20 2>/dev/null || /usr/libexec/java_home -v 19 2>/dev/null || true)}"
+[ -x "$FIX_JDK/bin/javac" ] || { echo "Need a JDK (BUILD_JAVA_HOME) to build taf-mousebuttons.jar." >&2; exit 1; }
+rm -rf "$WORK/mousebuttons"; mkdir -p "$WORK/mousebuttons/classes/META-INF"
+"$FIX_JDK/bin/javac" -nowarn --release 19 -cp "$RES/app/lib/*" -d "$WORK/mousebuttons/classes" "$FIXES/mousebuttons/taf/MouseButtonsAgent.java"
+cp "$FIXES/mousebuttons/META-INF/spring.factories" "$WORK/mousebuttons/classes/META-INF/"
+"$FIX_JDK/bin/jar" --create --file "$RES/app/lib/taf-mousebuttons.jar" -C "$WORK/mousebuttons/classes" .
+
 # icon
 ICONSET="$WORK/taf.iconset"
 rm -rf "$ICONSET"; mkdir -p "$ICONSET"
@@ -370,6 +397,15 @@ if ! grep -A3 -F '[Software\\Wine\\AppDefaults\\TotalA.exe\\DllOverrides]' "$WIN
   echo "--- setting ddraw=native,builtin for TotalA.exe in $WINEPREFIX"
   "$WINE" reg add 'HKCU\Software\Wine\AppDefaults\TotalA.exe\DllOverrides' /v ddraw /t REG_SZ /d native,builtin /f >/dev/null 2>&1 \
     || echo "--- could not set the ddraw override"
+fi
+
+# TA input helper (mouse buttons -> keys, Cmd+P -> Pause): the wine wrapper starts it from ~/.taforever/mac-fixes/pausekey,
+# where its settings (taf-input.ini) are kept. Install or update the exe; keep the player's settings once they exist.
+PK_SRC="$RES/mac-fixes/pausekey"; PK_DIR="$HOME/.taforever/mac-fixes/pausekey"
+if [ -f "$PK_SRC/taf-input.exe" ]; then
+  mkdir -p "$PK_DIR"
+  cmp -s "$PK_SRC/taf-input.exe" "$PK_DIR/taf-input.exe" || { cp "$PK_SRC/taf-input.exe" "$PK_DIR/"; echo "--- installed $PK_DIR/taf-input.exe"; }
+  [ -f "$PK_DIR/taf-input.ini" ] || cp "$PK_SRC/taf-input.ini" "$PK_DIR/"
 fi
 
 # The client resolves lib/ and natives/ relative to the working directory
