@@ -1,6 +1,10 @@
 package taf;
 
 import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashSet;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -68,6 +72,40 @@ public final class MouseButtonsAgent implements ApplicationListener<ApplicationE
         }
     }
 
+    /**
+     * The mice macOS sees, as "Product (Transport);...": HID devices with usage page 1 (generic desktop), usage 2
+     * (mouse), from ioreg. Empty if none or ioreg fails. Wine only sees one combined pointer, so the name has to come
+     * from here.
+     */
+    static String detectMice() {
+        try {
+            Process p = new ProcessBuilder("/usr/sbin/ioreg", "-r", "-c", "IOHIDDevice", "-d", "1")
+                    .redirectErrorStream(true).start();
+            byte[] out = p.getInputStream().readAllBytes();
+            if (!p.waitFor(5, TimeUnit.SECONDS)) { p.destroyForcibly(); return ""; }
+            return parseMice(new String(out, StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    static String parseMice(String ioreg) {
+        Set<String> mice = new LinkedHashSet<>();
+        for (String block : ioreg.split("\\+-o ")) {
+            if (!block.matches("(?s).*\"PrimaryUsagePage\" = 1\\b.*") || !block.matches("(?s).*\"PrimaryUsage\" = 2\\b.*")) continue;
+            String product = value(block, "Product");
+            if (product == null || product.isBlank()) continue;
+            String transport = value(block, "Transport");
+            mice.add(transport == null || transport.isBlank() ? product : product + " (" + transport + ")");
+        }
+        return String.join(";", mice);
+    }
+
+    private static String value(String block, String key) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("\"" + key + "\" = \"([^\"]*)\"").matcher(block);
+        return m.find() ? m.group(1) : null;
+    }
+
     private static void openSettings() {
         String wine = System.getProperty("taf.wineCommand");
         if (wine == null || !new File(wine).canExecute() || !HELPER.isFile()) {
@@ -82,6 +120,7 @@ public final class MouseButtonsAgent implements ApplicationListener<ApplicationE
             ProcessBuilder pb = new ProcessBuilder(cmd).directory(HELPER.getParentFile());
             Map<String, String> env = pb.environment();
             env.put("WINEMSYNC", "1");                 // the client starts wine with msync
+            env.put("TAF_MICE", detectMice());         // shown at the top of the settings window
             env.putIfAbsent("WINEDEBUG", "-all");
             pb.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD);
             pb.start();

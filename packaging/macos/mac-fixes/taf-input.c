@@ -7,7 +7,9 @@
  * re-read when the file changes, so edits apply immediately.
  *
  *   taf-input.exe              run beside the game (exits once neither TotalA.exe nor gpgnet4ta.exe is running)
- *   taf-input.exe --settings   open the settings window
+ *   taf-input.exe --settings   open the settings window. It shows the mouse macOS sees (TAF_MICE, set by the
+ *                              client: "name (transport);name ..."), the buttons wine reports, and marks each
+ *                              button as detected once it is pressed while the window is in front.
  *   taf-input.exe --log        also log every key/button event to taf-input.log
  *
  * Build: i686-w64-mingw32-gcc -O2 -Wall -mwindows -static -o taf-input.exe taf-input.c -lcomctl32
@@ -320,7 +322,41 @@ static int run_helper(HINSTANCE inst)
 #define ID_CMDP    200
 #define ID_SAVE    IDOK
 #define ID_CANCEL  IDCANCEL
-static HWND combos[B_COUNT], cmdp_box, status;
+static HWND combos[B_COUNT], cmdp_box, status, seen_lbl[B_COUNT], last_lbl;
+static HHOOK settings_hook;
+
+/* Settings window: mark each physical button (middle, back, forward) as detected when it is pressed. A button that
+ * never shows up here is taken by macOS (e.g. a Mission Control shortcut) or the mouse's own software first. */
+static LRESULT CALLBACK settings_mouse_proc(int code, WPARAM wp, LPARAM lp)
+{
+    if (code == HC_ACTION) {
+        MSLLHOOKSTRUCT *m = (MSLLHOOKSTRUCT *)lp;
+        int b = -1;
+        if (wp == WM_MBUTTONDOWN) b = B_MIDDLE;
+        else if (wp == WM_XBUTTONDOWN) b = HIWORD(m->mouseData) == XBUTTON1 ? B_X1 : B_X2;
+        if (b >= 0) {
+            char t[128];
+            SetWindowTextA(seen_lbl[b], "detected");
+            snprintf(t, sizeof(t), "Last button pressed: %s", btn_label[b]);
+            SetWindowTextA(last_lbl, t);
+        }
+    }
+    return CallNextHookEx(settings_hook, code, wp, lp);
+}
+
+/* "Logitech MX Master 3 (Bluetooth);Magic Mouse (Bluetooth)" -> one line for the window */
+static void describe_mice(char *out, size_t n)
+{
+    char mice[512] = "";
+    DWORD got = GetEnvironmentVariableA("TAF_MICE", mice, sizeof(mice));
+    int wine_buttons = GetSystemMetrics(SM_CMOUSEBUTTONS);
+    if (got == 0 || got >= sizeof(mice) || !mice[0]) {
+        snprintf(out, n, "Mouse: none found by macOS (trackpad only?). Wine reports %d buttons.", wine_buttons);
+        return;
+    }
+    for (char *c = mice; *c; c++) if (*c == ';') *c = ',';
+    snprintf(out, n, "Mouse: %s.\nWine reports %d buttons. Press each button over this window to test it.", mice, wine_buttons);
+}
 
 static const char *choices[] = {
     "none", "pause", "escape", "enter", "space", "tab", "shift", "ctrl", "alt",
@@ -375,20 +411,30 @@ static int run_settings(HINSTANCE inst)
     wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1); wc.hCursor = LoadCursor(NULL, IDC_ARROW);
     RegisterClassA(&wc);
     HFONT font = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
-    RECT r = { 0, 0, 440, 384 };
+    RECT r = { 0, 0, 540, 448 };
     AdjustWindowRect(&r, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, FALSE);
     HWND w = CreateWindowA("TafInputSettings", "TA Mouse Buttons", WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
                            CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, NULL, NULL, inst, NULL);
 #define CTL(cls, text, style, x, y, cx, cy, id) \
     SendMessageA(CreateWindowA(cls, text, WS_CHILD | WS_VISIBLE | (style), x, y, cx, cy, w, (HMENU)(INT_PTR)(id), inst, NULL), WM_SETFONT, (WPARAM)font, TRUE)
 
+#define DY 64   /* room for the detected mouse at the top */
+    char mouse_desc[640];
+    describe_mice(mouse_desc, sizeof(mouse_desc));
+    CTL("STATIC", mouse_desc, 0, 16, 12, 510, 32, -1);
+    last_lbl = CreateWindowA("STATIC", "Last button pressed: none yet", WS_CHILD | WS_VISIBLE, 16, 46, 510, 16, w, NULL, inst, NULL);
+    SendMessageA(last_lbl, WM_SETFONT, (WPARAM)font, TRUE);
     CTL("STATIC", "Pick or type the key each button sends in Total Annihilation.\n"
-                  "Combos work too, e.g. ctrl+b. \"none\" = normal button.", 0, 16, 12, 410, 32, -1);
-    CTL("STATIC", "Hold a side button and click:", 0, 16, 156, 410, 16, -1);
+                  "Combos work too, e.g. ctrl+b. \"none\" = normal button.", 0, 16, 12 + DY, 410, 32, -1);
+    CTL("STATIC", "Hold a side button and click:", 0, 16, 156 + DY, 410, 16, -1);
     char v[128];
     for (int b = 0; b < B_COUNT; b++) {
-        int y = 58 + b * 32 + (b >= B_X1L ? 22 : 0);
+        int y = 58 + DY + b * 32 + (b >= B_X1L ? 22 : 0);
         CTL("STATIC", btn_label[b], 0, 16, y + 4, 180, 20, -1);
+        if (b <= B_X2) {
+            seen_lbl[b] = CreateWindowA("STATIC", "not pressed yet", WS_CHILD | WS_VISIBLE, 428, y + 4, 100, 20, w, NULL, inst, NULL);
+            SendMessageA(seen_lbl[b], WM_SETFONT, (WPARAM)font, TRUE);
+        }
         combos[b] = CreateWindowA("COMBOBOX", "", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWN | CBS_AUTOHSCROLL,
                                   200, y, 220, 300, w, (HMENU)(INT_PTR)(ID_COMBO + b), inst, NULL);
         SendMessageA(combos[b], WM_SETFONT, (WPARAM)font, TRUE);
@@ -397,20 +443,23 @@ static int run_settings(HINSTANCE inst)
         SetWindowTextA(combos[b], v);
     }
     cmdp_box = CreateWindowA("BUTTON", "Cmd+P = Pause", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
-                             16, 308, 200, 22, w, (HMENU)ID_CMDP, inst, NULL);
+                             16, 308 + DY, 200, 22, w, (HMENU)ID_CMDP, inst, NULL);
     SendMessageA(cmdp_box, WM_SETFONT, (WPARAM)font, TRUE);
     SendMessageA(cmdp_box, BM_SETCHECK, GetPrivateProfileIntA("keys", "cmd_p_pause", 1, ini_path) ? BST_CHECKED : BST_UNCHECKED, 0);
-    status = CreateWindowA("STATIC", "", WS_CHILD | WS_VISIBLE, 16, 350, 230, 20, w, NULL, inst, NULL);
+    status = CreateWindowA("STATIC", "", WS_CHILD | WS_VISIBLE, 16, 350 + DY, 330, 20, w, NULL, inst, NULL);
     SendMessageA(status, WM_SETFONT, (WPARAM)font, TRUE);
-    CTL("BUTTON", "Save", WS_TABSTOP | BS_DEFPUSHBUTTON, 256, 344, 80, 28, ID_SAVE);
-    CTL("BUTTON", "Close", WS_TABSTOP, 344, 344, 80, 28, ID_CANCEL);
+    CTL("BUTTON", "Save", WS_TABSTOP | BS_DEFPUSHBUTTON, 356, 344 + DY, 80, 28, ID_SAVE);
+    CTL("BUTTON", "Close", WS_TABSTOP, 444, 344 + DY, 80, 28, ID_CANCEL);
 #undef CTL
+#undef DY
+    settings_hook = SetWindowsHookExA(WH_MOUSE_LL, settings_mouse_proc, inst, 0);
     ShowWindow(w, SW_SHOW);
     SetForegroundWindow(w);
     MSG msg;
     while (GetMessageA(&msg, NULL, 0, 0) > 0) {
         if (!IsDialogMessageA(w, &msg)) { TranslateMessage(&msg); DispatchMessageA(&msg); }
     }
+    if (settings_hook) UnhookWindowsHookEx(settings_hook);
     return 0;
 }
 
