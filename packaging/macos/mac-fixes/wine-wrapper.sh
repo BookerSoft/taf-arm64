@@ -25,7 +25,15 @@ for a in "$@"; do
   case "$prev" in --gamepath|--thumb|--featurescachedir) a="$(to_drive "$a")" ;; esac
   args+=("$a"); prev="$a"
 done
-# Input helper (Cmd+P -> Pause, mouse button mapping; settings in taf-input.ini): start it beside the game lobby; it exits when the game is gone.
+# Input helper (Cmd+P -> Pause, mouse button mapping; settings in taf-input.ini): start it beside the game lobby
+# (gpgnet4ta.exe) or a game started directly (TotalA.exe, e.g. from Mod Test); it exits when the game is gone, and a
+# second copy exits at once (named mutex). TAF_INPUT_LOG=1 logs what it sees to taf-input.log next to it.
 PAUSEKEY="$HOME/.taforever/mac-fixes/pausekey/taf-input.exe"
-case "$1" in *gpgnet4ta.exe) [ -f "$PAUSEKEY" ] && (cd "$(dirname "$PAUSEKEY")" && nohup "$REAL" "$PAUSEKEY" >/dev/null 2>&1 &) ;; esac
+case "$1" in
+  *gpgnet4ta.exe|*[Tt]otal[Aa].exe|*TOTALA.EXE)
+    if [ -f "$PAUSEKEY" ]; then
+      PK_ARGS=(); [ "${TAF_INPUT_LOG:-0}" = 1 ] && PK_ARGS=(--log)
+      (cd "$(dirname "$PAUSEKEY")" && nohup "$REAL" "$PAUSEKEY" "${PK_ARGS[@]}" >/dev/null 2>&1 &)
+    fi ;;
+esac
 exec "$REAL" "${args[@]}"
