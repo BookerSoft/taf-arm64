@@ -5,8 +5,8 @@
 # build-cx-wine.sh) takes a couple of hours, later runs reuse it. It is built on an Apple Silicon runner, as on the
 # Macs: Homebrew no longer has Intel bottles, so mingw-w64 would have to be compiled from source on an Intel runner.
 #
-# The apps are ad-hoc signed, not notarized: after unzipping, right-click > Open the first time (or
-# `xattr -dr com.apple.quarantine "TA Forever.app"`).
+# The apps are ad-hoc signed, not notarized (the owner chose not to use an Apple Developer ID): after unzipping,
+# `xattr -dr com.apple.quarantine "TA Forever.app"` once, or right-click > Open. Each zip has a "How to open.txt".
 
 name: macOS app
 
@@ -163,8 +163,26 @@ jobs:
 
       - name: Zip app
         run: |
-          cd build/macos
-          ditto -c -k --sequesterRsrc --keepParent "TA Forever.app" \
+          # The app is ad-hoc signed (no Apple Developer ID), so macOS blocks it after a download until the
+          # quarantine flag is removed once. The zip holds the app and a short note saying how.
+          D="$RUNNER_TEMP/TA Forever ${{ steps.version.outputs.version }}"
+          mkdir -p "$D"
+          ditto "build/macos/TA Forever.app" "$D/TA Forever.app"
+          cat > "$D/How to open.txt" <<'NOTE'
+          TA Forever is not signed with an Apple Developer ID, so macOS says it "can't be opened"
+          or "is damaged" after a download. Do this once:
+
+          1. Move "TA Forever.app" to Applications (or ~/Applications).
+          2. In Terminal run (adjust the path if you put it elsewhere):
+                 xattr -dr com.apple.quarantine "/Applications/TA Forever.app"
+             Or right-click the app, choose Open, then Open again. On recent macOS, if it is still
+             blocked: System Settings > Privacy & Security > "Open Anyway".
+
+          After that it opens normally. Intel Macs: use renderer=gdi in the game folder's ddraw.ini.
+          NOTE
+          sed -i '' 's/^          //' "$D/How to open.txt"
+          codesign --verify --deep --strict "$D/TA Forever.app"
+          ditto -c -k --sequesterRsrc --keepParent "$D" \
             "$RUNNER_TEMP/TA-Forever-${{ steps.version.outputs.version }}-macos-${{ matrix.arch }}.zip"
 
       - uses: actions/upload-artifact@v4
