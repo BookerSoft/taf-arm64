@@ -272,9 +272,15 @@ if [ "$WINE_KIND" = cx ]; then
   cp "$FIXES/wine-wrapper.sh" "$WB/wine"; chmod 755 "$WB/wine"
   ln -sfn ../../libfreetype.6.dylib "$RES/wine/$WINE_APP/Contents/Resources/wine/lib/wine/x86_64-unix/libfreetype.6.dylib"
 fi
-command -v i686-w64-mingw32-gcc >/dev/null || { echo "Need i686-w64-mingw32-gcc for taf-input.exe (brew install mingw-w64)." >&2; exit 1; }
 mkdir -p "$RES/mac-fixes/pausekey"
-i686-w64-mingw32-gcc -O2 -s -Wall -mwindows -static -o "$RES/mac-fixes/pausekey/taf-input.exe" "$FIXES/taf-input.c" -lcomctl32
+# TAF_INPUT_EXE: a taf-input.exe already built from taf-input.c (CI builds it once; it is a Windows program, so the
+# same file serves both CPUs). Otherwise build it here.
+if [ -n "${TAF_INPUT_EXE:-}" ] && [ -f "$TAF_INPUT_EXE" ]; then
+  cp "$TAF_INPUT_EXE" "$RES/mac-fixes/pausekey/taf-input.exe"
+else
+  command -v i686-w64-mingw32-gcc >/dev/null || { echo "Need i686-w64-mingw32-gcc for taf-input.exe (brew install mingw-w64), or set TAF_INPUT_EXE." >&2; exit 1; }
+  i686-w64-mingw32-gcc -O2 -s -Wall -mwindows -static -o "$RES/mac-fixes/pausekey/taf-input.exe" "$FIXES/taf-input.c" -lcomctl32
+fi
 cp "$FIXES/taf-input.ini" "$FIXES/taf-input.c" "$RES/mac-fixes/pausekey/"
 FIX_JDK="${BUILD_JAVA_HOME:-$(/usr/libexec/java_home -v 20 2>/dev/null || /usr/libexec/java_home -v 19 2>/dev/null || true)}"
 [ -x "$FIX_JDK/bin/javac" ] || { echo "Need a JDK (BUILD_JAVA_HOME) to build taf-mousebuttons.jar." >&2; exit 1; }

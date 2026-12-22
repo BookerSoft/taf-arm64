@@ -79,6 +79,19 @@ jobs:
       - name: Pack wine
         run: tar -czf "$RUNNER_TEMP/cx-wine.tar.gz" -C "$HOME/wine-build" install
 
+      - name: Build taf-input.exe (mouse buttons helper; a Windows program, used by both apps)
+        run: |
+          command -v i686-w64-mingw32-gcc >/dev/null || brew install mingw-w64
+          mkdir -p "$RUNNER_TEMP/taf-input"
+          i686-w64-mingw32-gcc -O2 -s -Wall -mwindows -static -o "$RUNNER_TEMP/taf-input/taf-input.exe" \
+            packaging/macos/mac-fixes/taf-input.c -lcomctl32
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: taf-input
+          path: ${{ runner.temp }}/taf-input/taf-input.exe
+          retention-days: 3
+
       - uses: actions/upload-artifact@v4
         with:
           name: cx-wine
@@ -122,6 +135,11 @@ jobs:
           name: cx-wine
           path: ${{ runner.temp }}
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: taf-input
+          path: ${{ runner.temp }}/taf-input
+
       - name: Unpack wine
         run: mkdir -p "$RUNNER_TEMP/cx-wine" && tar -xzf "$RUNNER_TEMP/cx-wine.tar.gz" -C "$RUNNER_TEMP/cx-wine"
 
@@ -136,6 +154,7 @@ jobs:
         env:
           BUILD_JAVA_HOME: ${{ steps.jdk.outputs.path }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAF_INPUT_EXE: ${{ runner.temp }}/taf-input/taf-input.exe
         run: |
           chmod +x gradlew packaging/macos/make-app.sh
           packaging/macos/make-app.sh --arch ${{ matrix.arch }} --jre 20 --wine cx \
