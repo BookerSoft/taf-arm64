@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -18,6 +19,12 @@ import java.util.List;
 @Profile({"linux", "mac"})
 public class PosixUidService implements UidService {
 
+  /**
+   * Through wine, the first faf-uid.exe of a session also starts wineserver and may update the prefix (after a new
+   * wine, or on a slow or freshly set-up Mac), which can take well over the usual 30 s.
+   */
+  static final Duration WINE_TIMEOUT = Duration.ofSeconds(120);
+
   @Override
   public String generate(String sessionId, Path logFile) throws IOException {
     String uidDir = System.getProperty("nativeDir", "lib");
@@ -25,6 +32,7 @@ public class PosixUidService implements UidService {
     Path uidPath = Paths.get(uidDir).resolve(HostPlatform.helperName("faf-uid"));
     List<String> command = new ArrayList<>(HostPlatform.commandFor(uidPath));
     command.add(sessionId);
-    return OsUtils.execAndGetOutput(command.toArray(new String[0]));
+    String[] cmd = command.toArray(new String[0]);
+    return HostPlatform.runsExeThroughWine() ? OsUtils.execAndGetOutput(WINE_TIMEOUT, cmd) : OsUtils.execAndGetOutput(cmd);
   }
 }
