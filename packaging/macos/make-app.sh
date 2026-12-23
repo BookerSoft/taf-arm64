@@ -447,11 +447,11 @@ if [ -f "$PK_SRC/taf-input.exe" ]; then
 fi
 
 # Native mouse-button remapper (TA Mouse Remap.app), when turned on in the Mouse buttons window ([native] enabled=1).
-# It quits by itself once the client is gone.
+# It quits by itself once the client is gone (--parent-pid: this script's PID, which becomes the client's via exec).
 MM_APP="$RES/mac-fixes/TA Mouse Remap.app"
 if [ -d "$MM_APP" ] && grep -A3 -i '^\[native\]' "$PK_DIR/taf-input.ini" 2>/dev/null | grep -qiE '^enabled *= *1'; then
   echo "--- starting $MM_APP"
-  /usr/bin/open -g -j "$MM_APP" --args --ini "$PK_DIR/taf-input.ini" || echo "--- could not start the mouse remapper"
+  /usr/bin/open -g -j "$MM_APP" --args --ini "$PK_DIR/taf-input.ini" --parent-pid $$ || echo "--- could not start the mouse remapper"
 fi
 
 # The client resolves lib/ and natives/ relative to the working directory

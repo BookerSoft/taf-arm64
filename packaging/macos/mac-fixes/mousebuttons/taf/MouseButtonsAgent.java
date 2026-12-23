@@ -167,7 +167,8 @@ public final class MouseButtonsAgent implements ApplicationListener<ApplicationE
         File app = remapperApp();
         if (!app.isDirectory()) return;
         try {
-            new ProcessBuilder("/usr/bin/open", "-g", "-j", app.getAbsolutePath(), "--args", "--ini", INI.getAbsolutePath())
+            new ProcessBuilder("/usr/bin/open", "-g", "-j", app.getAbsolutePath(), "--args", "--ini", INI.getAbsolutePath(),
+                    "--parent-pid", String.valueOf(ProcessHandle.current().pid()))
                     .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
         } catch (java.io.IOException e) {
             System.err.println("taf-mousebuttons: could not start the remapper: " + e);

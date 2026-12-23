@@ -15,7 +15,7 @@
 // It re-reads the ini when it changes, writes its state to mousemap.status next to it, and quits once the
 // TA Forever client (bundle id com.taforever.client) is no longer running.
 //
-//   taf-mousemap [--ini PATH] [--log]
+//   taf-mousemap [--ini PATH] [--parent-pid PID] [--log] [--keep]
 //
 // Build (universal): clang -O2 -fobjc-arc -arch arm64 -arch x86_64 -mmacosx-version-min=11.0 \
 //                      -framework AppKit -framework ApplicationServices -o taf-mousemap taf-mousemap.m
@@ -27,6 +27,8 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <errno.h>
+#include <signal.h>
 
 enum { B_MIDDLE, B_X1, B_X2, B_X1L, B_X1R, B_X2L, B_X2R, B_COUNT };
 static const char *btn_key[B_COUNT] = { "middle", "x1", "x2", "x1_left", "x1_right", "x2_left", "x2_right" };
@@ -199,6 +201,14 @@ static void send_key(const combo_t *c, BOOL down)
     }
 }
 
+// Let go of every key we are holding down (turned off, tap disabled, quitting), so none sticks in wine.
+static void release_all(void)
+{
+    for (int i = 0; i < 2; i++) if (chord_active[i] >= 0) { send_key(&map[chord_active[i]], FALSE); chord_active[i] = -1; }
+    if (held_button >= 0) { send_key(&map[held_button], FALSE); held_button = -1; }
+    side_held[0] = side_held[1] = FALSE;
+}
+
 // Wine runs Windows programs as wine-preloader inside the bundled "Wine CX.app" (or another wine).
 static BOOL wine_in_front(void)
 {
@@ -216,65 +226,78 @@ static int button_of(int64_t n) { return n == 2 ? B_MIDDLE : n == 3 ? B_X1 : n =
 static CGEventRef tap_cb(CGEventTapProxy proxy, CGEventType type, CGEventRef ev, void *ctx)
 {
     if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
+        release_all();
         CGEventTapEnable(tap, true);
         return ev;
     }
     if (CGEventGetIntegerValueField(ev, kCGEventSourceUserData) == OUR_EVENT) return ev;
     int64_t num = CGEventGetIntegerValueField(ev, kCGMouseEventButtonNumber);
     BOOL down = type == kCGEventOtherMouseDown || type == kCGEventLeftMouseDown || type == kCGEventRightMouseDown;
-    int b = (type == kCGEventOtherMouseDown || type == kCGEventOtherMouseUp || type == kCGEventOtherMouseDragged)
-                ? button_of(num) : -1;
-    if (b >= 0 && type != kCGEventOtherMouseDragged) {
+    BOOL drag = type == kCGEventOtherMouseDragged;
+    int b = (type == kCGEventOtherMouseDown || type == kCGEventOtherMouseUp || drag) ? button_of(num) : -1;
+    int click = type == kCGEventLeftMouseDown || type == kCGEventLeftMouseUp ? 0
+              : type == kCGEventRightMouseDown || type == kCGEventRightMouseUp ? 1 : -1;
+    if (b >= 0 && !drag) {
         snprintf(last_event, sizeof(last_event), "%s %s", btn_key[b], down ? "down" : "up");
         logmsg("mouse button %lld (%s) %s", num, btn_key[b], down ? "down" : "up");
     }
-    if (!enabled || !wine_in_front()) return ev;
 
-    // left/right click while a side button is held -> chord key
-    int click = type == kCGEventLeftMouseDown || type == kCGEventLeftMouseUp ? 0
-              : type == kCGEventRightMouseDown || type == kCGEventRightMouseUp ? 1 : -1;
-    if (click >= 0) {
-        if (down) {
-            for (int s = 0; s < 2; s++) {
-                int c = B_X1L + s * 2 + click;
-                if (side_held[s] && map[c].set) {
-                    send_key(&map[c], TRUE);
-                    chord_active[click] = c; chord_used[s] = TRUE;
-                    logmsg("-> chord %s", btn_key[c]);
-                    return NULL;
-                }
-            }
-        } else if (chord_active[click] >= 0) {
+    // Releases of what we pressed are handled whatever is in front now, so no key stays down in wine.
+    if (!down && !drag) {
+        if (click >= 0 && chord_active[click] >= 0) {
             send_key(&map[chord_active[click]], FALSE);
             chord_active[click] = -1;
             return NULL;
         }
-        return ev;
-    }
-    if (b < 0) return ev;
-    BOOL side_chords = (b == B_X1 || b == B_X2) && (map[B_X1L + (b - B_X1) * 2].set || map[B_X1L + (b - B_X1) * 2 + 1].set);
-    if (type == kCGEventOtherMouseDragged) return map[b].set || side_chords ? NULL : ev;
-
-    if (side_chords) {
-        int s = b - B_X1;
-        {   // swallow; its own key becomes a tap on release if no chord was used
-            if (down) { side_held[s] = TRUE; chord_used[s] = FALSE; }
-            else {
-                side_held[s] = FALSE;
-                if (!chord_used[s] && map[b].set) { send_key(&map[b], TRUE); send_key(&map[b], FALSE); }
-            }
+        if (b >= 0 && held_button == b) {
+            send_key(&map[b], FALSE);
+            held_button = -1;
+            logmsg("-> %s up", btn_key[b]);
+            return NULL;
+        }
+        if ((b == B_X1 || b == B_X2) && side_held[b - B_X1]) {
+            int s = b - B_X1;
+            side_held[s] = FALSE;   // its own key is a tap on release, if no chord was used while it was held
+            if (enabled && !chord_used[s] && map[b].set && wine_in_front()) { send_key(&map[b], TRUE); send_key(&map[b], FALSE); }
             return NULL;
         }
     }
+    // Plain left/right clicks only matter while a side button is held: don't ask for the front app on every click.
+    if (click >= 0 && !side_held[0] && !side_held[1]) return ev;
+    if (b < 0 && click < 0) return ev;
+    BOOL side_chords = (b == B_X1 || b == B_X2) && (map[B_X1L + (b - B_X1) * 2].set || map[B_X1L + (b - B_X1) * 2 + 1].set);
+    if (drag) return (b >= 0 && (held_button == b || ((b == B_X1 || b == B_X2) && side_held[b - B_X1]))) ? NULL : ev;
+    if (!down) return ev;   // an up we didn't press for
+    if (!enabled || !wine_in_front()) return ev;
+
+    // left/right click while a side button is held -> chord key
+    if (click >= 0) {
+        for (int s = 0; s < 2; s++) {
+            int c = B_X1L + s * 2 + click;
+            if (side_held[s] && map[c].set) {
+                send_key(&map[c], TRUE);
+                chord_active[click] = c; chord_used[s] = TRUE;
+                logmsg("-> chord %s", btn_key[c]);
+                return NULL;
+            }
+        }
+        return ev;
+    }
+    if (side_chords) {   // swallow it and track it; see the release above
+        side_held[b - B_X1] = TRUE; chord_used[b - B_X1] = FALSE;
+        return NULL;
+    }
     if (!map[b].set) return ev;   // not mapped here: leave it to wine (and the wine helper)
-    if (down) { send_key(&map[b], TRUE); held_button = b; }
-    else { send_key(&map[b], FALSE); if (held_button == b) held_button = -1; }
-    logmsg("-> %s %s", btn_key[b], down ? "down" : "up");
+    send_key(&map[b], TRUE);
+    held_button = b;
+    logmsg("-> %s down", btn_key[b]);
     return NULL;
 }
 
+static pid_t parent_pid;   // --parent-pid: the client's process; else look for its bundle id
 static BOOL client_running(void)
 {
+    if (parent_pid > 0) return kill(parent_pid, 0) == 0 || errno == EPERM;
     return [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.taforever.client"].count > 0;
 }
 
@@ -286,7 +309,8 @@ int main(int argc, char **argv)
         for (int i = 1; i < argc; i++) {
             if (!strcmp(argv[i], "--ini") && i + 1 < argc) strlcpy(ini_path, argv[++i], sizeof(ini_path));
             else if (!strcmp(argv[i], "--log")) want_log = TRUE;
-            else if (!strcmp(argv[i], "--keep")) keep = TRUE;   // don't quit when the client is gone (testing)
+            else if (!strcmp(argv[i], "--keep")) keep = TRUE;
+            else if (!strcmp(argv[i], "--parent-pid") && i + 1 < argc) parent_pid = (pid_t)atoi(argv[++i]);   // don't quit when the client is gone (testing)
         }
         strlcpy(status_path, ini_path, sizeof(status_path));
         char *slash = strrchr(status_path, '/');
@@ -312,7 +336,7 @@ int main(int argc, char **argv)
         __block int idle_checks = 0;
         // Poll: settings changes, permission arriving later (create the tap then), the client quitting.
         [NSTimer scheduledTimerWithTimeInterval:2.0 repeats:YES block:^(NSTimer *t) {
-            if (ini_changed()) load_settings();
+            if (ini_changed()) { BOOL was = enabled; load_settings(); if (was && !enabled) release_all(); }
             if (!tap && AXIsProcessTrusted()) {
                 tap = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault, mask,
                                        tap_cb, NULL);
@@ -327,7 +351,7 @@ int main(int argc, char **argv)
             write_status();
             if (!keep) {
                 idle_checks = client_running() ? 0 : idle_checks + 1;
-                if (idle_checks >= 3) { logmsg("TA Forever is gone: quitting"); exit(0); }
+                if (idle_checks >= 3) { release_all(); logmsg("TA Forever is gone: quitting"); exit(0); }
             }
         }];
         write_status();
