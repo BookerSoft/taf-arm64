@@ -37,7 +37,7 @@ static combo_t map[B_COUNT];
 static BOOL enabled;
 static char ini_path[PATH_MAX], status_path[PATH_MAX];
 static struct timespec ini_mtime;
-static FILE *logf;
+static FILE *log_fp;
 static CFMachPortRef tap;
 static BOOL side_held[2], chord_used[2];
 static int chord_active[2] = { -1, -1 };   // [0] left, [1] right click: chord being held, or -1
@@ -46,9 +46,9 @@ static char last_event[64] = "none";
 
 static void logmsg(const char *fmt, ...)
 {
-    if (!logf) return;
-    va_list ap; va_start(ap, fmt); vfprintf(logf, fmt, ap); va_end(ap);
-    fputc('\n', logf); fflush(logf);
+    if (!log_fp) return;
+    va_list ap; va_start(ap, fmt); vfprintf(log_fp, fmt, ap); va_end(ap);
+    fputc('\n', log_fp); fflush(log_fp);
 }
 
 // ---------------------------------------------------------------- key names -> macOS virtual key codes
@@ -294,7 +294,7 @@ int main(int argc, char **argv)
         if (want_log) {
             char lp[PATH_MAX]; strlcpy(lp, status_path, sizeof(lp));
             char *d = strrchr(lp, '.'); if (d) strlcpy(d, ".log", sizeof(lp) - (d - lp));
-            logf = fopen(lp, "a");
+            log_fp = fopen(lp, "a");
         }
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
