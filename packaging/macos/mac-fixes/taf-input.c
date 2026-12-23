@@ -35,6 +35,7 @@ typedef struct { WORD vk[4]; int n; } combo_t;   /* modifiers first, main key la
 static char ini_path[MAX_PATH];
 static combo_t map[B_COUNT];
 static BOOL cmdp_enabled = TRUE;
+static BOOL native_mouse;   /* [native] enabled=1: the Mac's own remapper (taf-mousemap) maps the buttons, not us */
 static FILETIME ini_time;
 static HHOOK kb_hook, mouse_hook;
 static FILE *logf;
@@ -115,6 +116,7 @@ static void load_settings(void)
         if (!parse_combo(v, &map[b])) map[b].n = 0;
     }
     cmdp_enabled = GetPrivateProfileIntA("keys", "cmd_p_pause", 1, ini_path) != 0;
+    native_mouse = GetPrivateProfileIntA("native", "enabled", 0, ini_path) != 0;
     if (logf) { fprintf(logf, "settings loaded: cmd_p_pause=%d\n", cmdp_enabled); fflush(logf); }
 }
 
@@ -212,6 +214,7 @@ static LRESULT CALLBACK mouse_proc(int code, WPARAM wp, LPARAM lp)
         }
         BOOL injected = (m->flags & LLMHF_INJECTED) != 0;
         if (b >= 0 && logf) { fprintf(logf, "mouse %s %s%s\n", btn_key[b], down ? "down" : "up", injected ? " (injected)" : ""); fflush(logf); }
+        if (native_mouse) return CallNextHookEx(mouse_hook, code, wp, lp);
 
         /* left/right click while a side button is held -> chord key */
         if (click >= 0 && !injected) {

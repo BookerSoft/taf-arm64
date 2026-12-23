@@ -289,6 +289,32 @@ rm -rf "$WORK/mousebuttons"; mkdir -p "$WORK/mousebuttons/classes/META-INF"
 cp "$FIXES/mousebuttons/META-INF/spring.factories" "$WORK/mousebuttons/classes/META-INF/"
 "$FIX_JDK/bin/jar" --create --file "$RES/app/lib/taf-mousebuttons.jar" -C "$WORK/mousebuttons/classes" .
 
+# TA Mouse Remap.app: the native mouse-button remapper (mousemap/taf-mousemap.m), for buttons wine never sees.
+# Universal (arm64 + x86_64), so it is the same in both apps; its own small app so macOS's Accessibility permission
+# belongs to it. The launcher starts it when [native] enabled=1 in taf-input.ini.
+MM_APP="$RES/mac-fixes/TA Mouse Remap.app"
+mkdir -p "$MM_APP/Contents/MacOS"
+clang -O2 -Wall -fobjc-arc -arch arm64 -arch x86_64 -mmacosx-version-min=11.0 \
+  -framework AppKit -framework ApplicationServices -framework Carbon \
+  -o "$MM_APP/Contents/MacOS/taf-mousemap" "$FIXES/mousemap/taf-mousemap.m"
+cat > "$MM_APP/Contents/Info.plist" <<MMPLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>TA Mouse Remap</string>
+  <key>CFBundleIdentifier</key><string>com.taforever.mousemap</string>
+  <key>CFBundleVersion</key><string>$VERSION</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleExecutable</key><string>taf-mousemap</string>
+  <key>LSUIElement</key><true/>
+  <key>LSMinimumSystemVersion</key><string>11.0</string>
+</dict>
+</plist>
+MMPLIST
+codesign --force --sign - --identifier com.taforever.mousemap "$MM_APP" >/dev/null 2>&1 || true
+
 # icon
 ICONSET="$WORK/taf.iconset"
 rm -rf "$ICONSET"; mkdir -p "$ICONSET"
@@ -418,6 +444,14 @@ if [ -f "$PK_SRC/taf-input.exe" ]; then
     "$PK_DIR/list-mice.sh" > "$PK_DIR/mice.txt" 2>/dev/null || true
     echo "--- mice: $(tr '\n' ';' < "$PK_DIR/mice.txt")"
   fi
+fi
+
+# Native mouse-button remapper (TA Mouse Remap.app), when turned on in the Mouse buttons window ([native] enabled=1).
+# It quits by itself once the client is gone.
+MM_APP="$RES/mac-fixes/TA Mouse Remap.app"
+if [ -d "$MM_APP" ] && grep -A3 -i '^\[native\]' "$PK_DIR/taf-input.ini" 2>/dev/null | grep -qiE '^enabled *= *1'; then
+  echo "--- starting $MM_APP"
+  /usr/bin/open -g -j "$MM_APP" --args --ini "$PK_DIR/taf-input.ini" || echo "--- could not start the mouse remapper"
 fi
 
 # The client resolves lib/ and natives/ relative to the working directory
