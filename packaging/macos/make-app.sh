@@ -412,6 +412,21 @@ if [ -f "$TAF_LOCK" ]; then
   fi
 fi
 mkdir -p "$WINEPREFIX" && echo "$$ $CONTENTS" > "$TAF_LOCK"
+# A wineserver left running for this prefix by a different wine (another TA Forever build; dplaysvr.exe keeps it
+# alive after a game) jams ours. Offer to stop it with its own wineserver -k.
+OUR_WS_DIR="$(cd "$(dirname "$WINE")" && pwd -P)"
+for ws_pid in $(/usr/bin/pgrep -x wineserver 2>/dev/null); do
+  ws_cmd="$(ps -p "$ws_pid" -o comm= 2>/dev/null)"
+  ps -E -p "$ws_pid" -o command= 2>/dev/null | grep -q "WINEPREFIX=$WINEPREFIX\( \|$\)" || continue
+  ws_dir="$(cd "$(dirname "$ws_cmd")" 2>/dev/null && pwd -P)"
+  [ -n "$ws_dir" ] && [ "$ws_dir" != "$OUR_WS_DIR" ] || continue
+  echo "--- wineserver $ws_pid from $ws_dir (not ours) runs for $WINEPREFIX"
+  answer="$(/usr/bin/osascript -e "button returned of (display dialog \"A different wine is still running for TA Forever's wine setup:\n\n$ws_dir\n\nIt will make login and games hang. Stop it now? (This ends any game still running in it.)\" buttons {\"Leave it\", \"Stop it\"} default button \"Stop it\" with icon caution with title \"TA Forever\")" 2>/dev/null)"
+  if [ "$answer" = "Stop it" ]; then
+    WINEPREFIX="$WINEPREFIX" "$ws_dir/wineserver" -k 2>/dev/null || kill "$ws_pid" 2>/dev/null
+    echo "--- stopped it"
+  fi
+done
 # Wine noise off unless asked for
 export WINEDEBUG="${WINEDEBUG:--all}"
 
