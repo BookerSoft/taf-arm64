@@ -394,6 +394,24 @@ if ! /usr/bin/arch -x86_64 /usr/bin/true 2>/dev/null; then
 fi
 
 export WINEPREFIX="${WINEPREFIX:-${CX_DEFAULT_PREFIX:-$HOME/.wine-taf}}"
+# One TA Forever per wine prefix: a second app (another build, with another wine) sharing the running wineserver
+# freezes every wine program, so login (faf-uid.exe) hangs. $WINEPREFIX/.taf-client holds "<pid> <app path>" of the
+# client using it; this script's PID becomes the client's through exec.
+TAF_LOCK="$WINEPREFIX/.taf-client"
+if [ -f "$TAF_LOCK" ]; then
+  read -r other_pid other_app < "$TAF_LOCK"
+  if [ -n "$other_pid" ] && [ "$other_pid" != "$$" ] && kill -0 "$other_pid" 2>/dev/null \
+     && ps -p "$other_pid" -o command= 2>/dev/null | grep -q 'com.faforever.client.Main'; then
+    echo "--- $other_app (pid $other_pid) already uses $WINEPREFIX; not starting a second copy"
+    if [ "$other_app" = "$CONTENTS" ]; then
+      /usr/bin/osascript -e 'display dialog "TA Forever is already running." buttons {"OK"} with title "TA Forever"' >/dev/null
+    else
+      /usr/bin/osascript -e "display dialog \"Another TA Forever is already running with the same wine setup:\n\n$other_app\n\nQuit it first. Two copies sharing one wine freeze each other (login hangs).\" buttons {\"OK\"} with icon caution with title \"TA Forever\"" >/dev/null
+    fi
+    exit 1
+  fi
+fi
+mkdir -p "$WINEPREFIX" && echo "$$ $CONTENTS" > "$TAF_LOCK"
 # Wine noise off unless asked for
 export WINEDEBUG="${WINEDEBUG:--all}"
 
