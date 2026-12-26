@@ -209,7 +209,8 @@ static void release_all(void)
     side_held[0] = side_held[1] = FALSE;
 }
 
-// Wine runs Windows programs as wine-preloader inside the bundled "Wine CX.app" (or another wine).
+// Wine runs Windows programs as wine-preloader inside the bundled "Wine CX.app" (or another wine); a native
+// game build is named ta-native.
 static BOOL wine_in_front(void)
 {
     NSRunningApplication *app = [[NSWorkspace sharedWorkspace] frontmostApplication];
@@ -217,7 +218,9 @@ static BOOL wine_in_front(void)
     NSString *path = app.executableURL.path ?: @"";
     NSString *name = app.localizedName ?: @"";
     return [path rangeOfString:@"wine" options:NSCaseInsensitiveSearch].location != NSNotFound
-        || [name rangeOfString:@"totala" options:NSCaseInsensitiveSearch].location != NSNotFound;
+        || [name rangeOfString:@"totala" options:NSCaseInsensitiveSearch].location != NSNotFound
+        || [path.lastPathComponent rangeOfString:@"ta-native" options:NSCaseInsensitiveSearch].location != NSNotFound
+        || [name rangeOfString:@"ta-native" options:NSCaseInsensitiveSearch].location != NSNotFound;
 }
 
 // macOS button numbers: 0 left, 1 right, 2 middle, 3 back, 4 forward

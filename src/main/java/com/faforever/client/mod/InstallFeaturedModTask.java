@@ -1,5 +1,8 @@
 package com.faforever.client.mod;
 
+import com.faforever.client.fa.GameExecutables;
+import java.util.Optional;
+
 import com.faforever.client.fx.PlatformService;
 import com.faforever.client.i18n.I18n;
 import com.faforever.client.io.DownloadService;
@@ -37,10 +40,10 @@ import static com.faforever.client.util.LinkOrCopy.hardLinkOrCopy;
 @Scope(ConfigurableBeanFactory.SCOPE_PROTOTYPE)
 public class InstallFeaturedModTask extends CompletableTask<Path> {
 
-  static String TA_EXECUTABLE_FILE = "TotalA.exe";
+  static String TA_EXECUTABLE_FILE = GameExecutables.TOTALA_EXE;
 
+  /** Besides these the reference install needs a game executable: TotalA.exe, or ta-native / ta-native.exe. */
   static String[] REQUIRED_BASE_FILES = {
-      "TotalA.exe",
       "smackw32.dll",
       "totala1.hpi",
       "totala2.hpi"
@@ -121,12 +124,15 @@ public class InstallFeaturedModTask extends CompletableTask<Path> {
       installIteration(url, ++n, installPackagePathOrUrls.size());
     }
 
-    if (Files.exists(targetPath.resolve(TA_EXECUTABLE_FILE))) {
-      try {
-        Files.setPosixFilePermissions(targetPath.resolve(TA_EXECUTABLE_FILE), PosixFilePermissions.fromString("rwxr-xr-x"));
+    for (String exeName : GAME_EXECUTABLES) {
+      Path exe = targetPath.resolve(exeName);
+      if (Files.exists(exe)) {
+        try {
+          Files.setPosixFilePermissions(exe, PosixFilePermissions.fromString("rwxr-xr-x"));
+        }
+        catch (UnsupportedOperationException ignored)
+        { }
       }
-      catch (UnsupportedOperationException ignored)
-      { }
     }
 
     return targetPath;
@@ -218,6 +224,10 @@ public class InstallFeaturedModTask extends CompletableTask<Path> {
       throw new FeaturedModInstallException(i18n.get("installFeaturedMod.error.notEmptyFolder", targetPath));
     }
 
+    if (GameExecutables.find(referenceTaPath).isEmpty()) {
+      throw new FeaturedModInstallException(i18n.get("installFeaturedMod.error.requiredFileMissing",
+          referenceTaPath.resolve(TA_EXECUTABLE_FILE)));
+    }
     for (String fileName: REQUIRED_BASE_FILES) {
       Path from = referenceTaPath.resolve(fileName);
       if (!Files.exists(from)) {
@@ -226,7 +236,17 @@ public class InstallFeaturedModTask extends CompletableTask<Path> {
     }
   }
 
+  /** Every game executable name, so an install can hold both ta-native and TotalA.exe. */
+  static final String[] GAME_EXECUTABLES = { GameExecutables.TA_NATIVE, GameExecutables.TA_NATIVE_EXE, GameExecutables.TOTALA_EXE };
+
   private void copyOriginalTaFiles() throws IOException {
+    // The game executables, matched case-insensitively (TOTALA.EXE), copied under their usual names
+    for (String exeName : GAME_EXECUTABLES) {
+      Optional<Path> from = GameExecutables.find(referenceTaPath, List.of(exeName));
+      if (from.isPresent()) {
+        hardLinkOrCopy(from.get(), targetPath.resolve(exeName));
+      }
+    }
     for (String [] base_files: new String[][]{REQUIRED_BASE_FILES, OPTIONAL_BASE_FILES}) {
       for (String fileName : base_files) {
         Path from = referenceTaPath.resolve(fileName);

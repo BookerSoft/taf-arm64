@@ -30,7 +30,7 @@ done
 # second copy exits at once (named mutex). TAF_INPUT_LOG=1 logs what it sees to taf-input.log next to it.
 PAUSEKEY="$HOME/.taforever/mac-fixes/pausekey/taf-input.exe"
 case "$1" in
-  *gpgnet4ta.exe|*[Tt]otal[Aa].exe|*TOTALA.EXE)
+  *gpgnet4ta.exe|*[Tt]otal[Aa].exe|*TOTALA.EXE|*[Tt][Aa]-[Nn]ative.exe|*TA-NATIVE.EXE)
     if [ -f "$PAUSEKEY" ]; then
       [ -x "$(dirname "$PAUSEKEY")/list-mice.sh" ] && "$(dirname "$PAUSEKEY")/list-mice.sh" > "$(dirname "$PAUSEKEY")/mice.txt" 2>/dev/null
       PK_ARGS=(); [ "${TAF_INPUT_LOG:-0}" = 1 ] && PK_ARGS=(--log)

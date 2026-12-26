@@ -101,7 +101,7 @@ public class GamePathHandler implements InitializingBean {
   private void detectGamePath(String modTechnicalName, String expectedExeName) {
     for (Path path : USUAL_GAME_PATHS) {
       if (path == null) continue;
-      Path executable = path.resolve(expectedExeName);
+      Path executable = com.faforever.client.fa.GameExecutables.find(path).orElse(path.resolve(expectedExeName));
       if (preferencesService.isGameExeValid(executable)) {
         onGameDirectoryChosenEvent(new GameDirectoryChosenEvent(executable, "", Optional.empty(), modTechnicalName));
         return;

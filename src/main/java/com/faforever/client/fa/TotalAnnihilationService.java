@@ -254,13 +254,31 @@ public class TotalAnnihilationService {
     return command;
   }
 
-  private List<String> getTotalACommand(Path totalA) {
+  /**
+   * The command that starts the game executable {@code gameExe} in its install folder: TotalA.exe or ta-native.exe
+   * through wine on Linux/macOS (by file name, the process starts in the install folder), a native ta-native
+   * directly by its full path.
+   */
+  private List<String> getTotalACommand(Path gameExe) {
+    return getTotalACommand(gameExe, HostPlatform.runsExeThroughWine(), HostPlatform.runsExeThroughWine() ? WineCommand.get() : List.of());
+  }
+
+  static List<String> getTotalACommand(Path gameExe, boolean exeThroughWine, List<String> wine) {
     List<String> command = new ArrayList<>();
-    if (HostPlatform.runsExeThroughWine()) {
-      command.addAll(WineCommand.get());
+    if (GameExecutables.isNative(gameExe)) {
+      command.add(gameExe.toAbsolutePath().toString());
+      return command;
     }
-    command.add(totalA.toString());
+    if (exeThroughWine) {
+      command.addAll(wine);
+    }
+    command.add(gameExe.getFileName().toString());
     return command;
+  }
+
+  /** The game executable to start for a mod: ta-native (ta-native.exe on Windows) if the install has one, else TotalA.exe. */
+  private static Path gameExe(TotalAnnihilationPrefs prefs) {
+    return GameExecutables.resolve(prefs.getInstalledPath(), prefs.getInstalledExePath());
   }
 
   private List<String> getReplayCommand(String modTechnical, String replayUrlOrPath, String playerName,
@@ -503,7 +521,7 @@ public class TotalAnnihilationService {
       oaProfileInstaller.ensureInstalled(modTechnical, prefs.getInstalledPath());
       command = OaCommands.offline(oaExe, prefs.getInstalledPath(), true, prefs.getOaExtraArgs());
     } else {
-      command = getTotalACommand(prefs.getInstalledExePath().getFileName());
+      command = getTotalACommand(gameExe(prefs));
       String options = prefs.getCommandLineOptions();
       if (options != null && !options.isBlank()) {
         command.addAll(Arrays.asList(options.trim().split("\\s+")));
@@ -524,7 +542,7 @@ public class TotalAnnihilationService {
       throw new IOException("No installation folder is set for " + modTechnical);
     }
     return launch(getNativeGpgnet4taDir(), getRegisterDplayCommand(prefs.getBaseGameName(), prefs.getInstalledPath(),
-        prefs.getInstalledExePath().getFileName(), prefs.getCommandLineOptions(), 0)).waitFor();
+        gameExe(prefs).getFileName(), prefs.getCommandLineOptions(), 0)).waitFor();
   }
 
   public Process startGameOffline(String modTechnical, List<String> args) throws IOException {
@@ -537,8 +555,7 @@ public class TotalAnnihilationService {
     }
     startLaunchServer(modTechnical, 0);
 
-    Path totalA = prefs.getInstalledExePath().getFileName();
-    List<String> startGameOfflineCommand = getTotalACommand(totalA);
+    List<String> startGameOfflineCommand = getTotalACommand(gameExe(prefs));
     startGameOfflineCommand.addAll(Arrays.asList(prefs.getCommandLineOptions().split(" ")));
     return launch(prefs.getInstalledPath(), startGameOfflineCommand);
   }
@@ -552,7 +569,7 @@ public class TotalAnnihilationService {
     this.consolePort = getFreeTcpPort();
 
     if (!openAnnihilation) {
-      List<String> registerDplayCommand = getRegisterDplayCommand(prefs.getBaseGameName(), prefs.getInstalledPath(), prefs.getInstalledExePath().getFileName(), prefs.getCommandLineOptions(), uid);
+      List<String> registerDplayCommand = getRegisterDplayCommand(prefs.getBaseGameName(), prefs.getInstalledPath(), gameExe(prefs).getFileName(), prefs.getCommandLineOptions(), uid);
       try {
         this.launch(getNativeGpgnet4taDir(), registerDplayCommand).waitFor();
       } catch (InterruptedException e) {
@@ -615,7 +632,7 @@ public class TotalAnnihilationService {
         return launch(prefs.getInstalledPath(), OaCommands.playDemo(oaExe, prefs.getInstalledPath(), demo,
             prefs.getOaExtraArgs()));
       }
-      if (!Files.isRegularFile(prefs.getInstalledExePath())) {
+      if (!Files.isRegularFile(gameExe(prefs))) {
         throw new IOException("Open Annihilation cannot play this replay: " + refusal);
       }
       // The mod install also holds a working TotalA.exe: let the Cavedog stack play it
@@ -631,7 +648,7 @@ public class TotalAnnihilationService {
     // asks for a /searchjoin. No DirectPlay registration is needed for OA.
     if (!openAnnihilation) {
       List<String> registerDplayCommand = getRegisterDplayCommand(
-          prefs.getBaseGameName(), prefs.getInstalledPath(), prefs.getInstalledExePath().getFileName(),
+          prefs.getBaseGameName(), prefs.getInstalledPath(), gameExe(prefs).getFileName(),
           prefs.getCommandLineOptions(), replayId);
       try {
         this.launch(getNativeGpgnet4taDir(), registerDplayCommand).waitFor();

@@ -108,7 +108,7 @@ public final class MacGameFinder {
 
         @Override
         public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
-          if (attrs.isRegularFile() && file.getFileName().toString().equalsIgnoreCase("TotalA.exe")) {
+          if (attrs.isRegularFile() && GameExecutables.isGameExecutableName(file.getFileName().toString())) {
             found.add(file.getParent());
           }
           return FileVisitResult.CONTINUE;

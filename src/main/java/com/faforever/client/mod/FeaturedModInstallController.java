@@ -1,6 +1,7 @@
 package com.faforever.client.mod;
 
 import com.faforever.client.fa.GamePermissions;
+import com.faforever.client.fa.GameExecutables;
 import com.faforever.client.fa.HostPlatform;
 import com.faforever.client.fa.MacGameFinder;
 import com.faforever.client.fa.oa.OaInstallationService;
@@ -285,10 +286,10 @@ public class FeaturedModInstallController implements Controller<Node> {
   }
 
   public void show(Window owner) {
-    boolean alreadyInstalled = Path.of(installPathTextField.getText()).resolve("TotalA.exe").toFile().exists()
+    boolean alreadyInstalled = GameExecutables.existsIn(Path.of(installPathTextField.getText()))
         || (oaRadioButton.isSelected() && Files.isDirectory(Path.of(installPathTextField.getText()))
         && Files.exists(Path.of(installPathTextField.getText()).resolve("oamod.yaml")));
-    boolean validOriginalTaPath = Path.of(originalTaPathTextField.getText()).resolve("TotalA.exe").toFile().exists();
+    boolean validOriginalTaPath = GameExecutables.existsIn(Path.of(originalTaPathTextField.getText()));
     useExistingCheckBox.setSelected(alreadyInstalled);
     if (!validOriginalTaPath && !alreadyInstalled) {
       originalTaPathTextField.requestFocus();
@@ -418,7 +419,7 @@ public class FeaturedModInstallController implements Controller<Node> {
   private void confirm() {
     boolean openAnnihilation = engineBox.isVisible() && oaRadioButton.isSelected();
     Path installFolder = Path.of(installPathTextField.getText());
-    Path installExe = installFolder.resolve("TotalA.exe");
+    Path installExe = GameExecutables.find(installFolder).orElse(installFolder.resolve(GameExecutables.TOTALA_EXE));
     if (openAnnihilation && oaExistingRadioButton.isSelected() && !isExistingOaAllowed()) {
       notificationService.addImmediateWarnNotification("installFeaturedMod.oa.exeNotAllowed",
           oaExecutableTextField.getText());
@@ -572,7 +573,7 @@ public class FeaturedModInstallController implements Controller<Node> {
       return;
     }
     try {
-      if (Files.isRegularFile(Path.of(installPathTextField.getText().trim()).resolve("TotalA.exe"))) {
+      if (GameExecutables.existsIn(Path.of(installPathTextField.getText().trim()))) {
         return;
       }
     } catch (InvalidPathException ignored) { }

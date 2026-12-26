@@ -362,9 +362,10 @@ public class ModService implements InitializingBean, DisposableBean {
 
     return taskService.submitTask(task).getFuture()
         .thenCompose(installedPath -> {
-          if (installedPath != null && installedPath.resolve("TotalA.exe").toFile().exists()) {
+          java.util.Optional<Path> installedExe = com.faforever.client.fa.GameExecutables.find(installedPath);
+          if (installedExe.isPresent()) {
             TotalAnnihilationPrefs taPrefs = preferencesService.getTotalAnnihilation(fm.getTechnicalName());
-            taPrefs.setInstalledExePath(installedPath.resolve("TotalA.exe"));
+            taPrefs.setInstalledExePath(installedExe.get());
             return gameUpdater.update(fm, fm.getGitBranch());
           }
           else {

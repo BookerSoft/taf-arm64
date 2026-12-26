@@ -253,6 +253,7 @@ compileTestJava {
   include '**/fa/DxmtSupportTest.java'
   include '**/fa/WineSettingsParsingTest.java'
   include '**/fa/WineCommandTest.java'
+  include '**/fa/GameExecutablesTest.java'
   // Test base classes / shared utilities — required by tests in the
   // included packages above. Don't include broken siblings of these.
   include '**/test/AbstractPlainJavaFxTest.java'
