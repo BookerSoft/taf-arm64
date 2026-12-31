@@ -254,6 +254,10 @@ compileTestJava {
   include '**/fa/WineSettingsParsingTest.java'
   include '**/fa/WineCommandTest.java'
   include '**/fa/GameExecutablesTest.java'
+  // ta-native chosen as a mod's program: which launcher, bridge and game each kind of game starts.
+  include '**/fa/NativeGameTest.java'
+  include '**/os/DataFolderTest.java'
+  include '**/fa/TotalAnnihilationServiceNativeTest.java'
   // Test base classes / shared utilities — required by tests in the
   // included packages above. Don't include broken siblings of these.
   include '**/test/AbstractPlainJavaFxTest.java'

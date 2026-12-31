@@ -86,7 +86,6 @@ public class PreferencesService implements InitializingBean {
   private static final Charset CHARSET = StandardCharsets.UTF_8;
   private static final String PREFS_FILE_NAME = "client.prefs";
   private static final String APP_DATA_SUB_FOLDER = "Total Annihilation Forever";
-  private static final String USER_HOME_SUB_FOLDER = ".taforever";
   private static final String REPLAYS_SUB_FOLDER = "replays";
   private static final String CORRUPTED_REPLAYS_SUB_FOLDER = "corrupt";
   private static final String CACHE_SUB_FOLDER = "cache";
@@ -100,7 +99,7 @@ public class PreferencesService implements InitializingBean {
     if (com.faforever.client.os.OsPlatform.isWindows()) {
       TAF_DATA_DIRECTORY = Paths.get(Shell32Util.getFolderPath(ShlObj.CSIDL_COMMON_APPDATA), "TAForever");
     } else {
-      TAF_DATA_DIRECTORY = Paths.get(System.getProperty("user.home")).resolve(USER_HOME_SUB_FOLDER);
+      TAF_DATA_DIRECTORY = com.faforever.client.os.DataFolder.get();
     }
     CACHE_DIRECTORY = TAF_DATA_DIRECTORY.resolve(CACHE_SUB_FOLDER);
     FEATURED_MOD_CACHE_PATH = CACHE_DIRECTORY.resolve(FEATURED_MOD_CACHE_SUB_FOLDER);
@@ -188,7 +187,7 @@ public class PreferencesService implements InitializingBean {
     if (com.faforever.client.os.OsPlatform.isWindows()) {
       return Paths.get(System.getenv("APPDATA")).resolve(APP_DATA_SUB_FOLDER);
     }
-    return Paths.get(System.getProperty("user.home")).resolve(USER_HOME_SUB_FOLDER);
+    return com.faforever.client.os.DataFolder.get();
   }
 
   private List<String> defaultChatChannels(ClientConfiguration clientConfiguration) {

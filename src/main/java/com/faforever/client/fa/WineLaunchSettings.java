@@ -29,16 +29,16 @@ public record WineLaunchSettings(Sync sync, boolean metalHud, boolean advertiseA
 
   /** Where DXMT writes its logs (DXMT_LOG_PATH) when {@link #dxmtLog()} is on; files there mean D3D11 ran on Metal. */
   public static Path dxmtLogDir() {
-    return Path.of(System.getProperty("user.home"), ".taforever", "logs", "dxmt");
+    return com.faforever.client.os.DataFolder.get().resolve("logs").resolve("dxmt");
   }
 
   /** DXMT's shader cache (DXMT_SHADER_CACHE_PATH) when {@link #dxmtShaderCache()} is on. */
   public static Path dxmtShaderCacheDir() {
-    return Path.of(System.getProperty("user.home"), ".taforever", "cache", "dxmt");
+    return com.faforever.client.os.DataFolder.get().resolve("cache").resolve("dxmt");
   }
 
   static Path file() {
-    return Path.of(System.getProperty("user.home"), ".taforever", "wine-launch.properties");
+    return com.faforever.client.os.DataFolder.get().resolve("wine-launch.properties");
   }
 
   public static WineLaunchSettings load() {

@@ -37,6 +37,7 @@ import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 import java.util.Timer;
 import java.util.TimerTask;
 import java.util.stream.Collectors;
@@ -63,6 +64,7 @@ public class TotalAnnihilationService {
 
   private Process launchServerProcess;
   private boolean launchServerHasUac;
+  private Path launchServerNativeGame; // the ta-native the running talauncher starts, or null for the original through wine
   private int launchServerPort; // the port the next game's gpgnet4ta is told to use: talauncher's, or the Open Annihilation launch server's
   private int talauncherPort; // the gpgnet4ta process listening on this port may have UAC and the only thing it can do is start TotalA.exe
   private int consolePort;      // the gpgnet4ta process listening on this port doesn't need root privileges to do any of its tasks (/quit, /map and all the non UAC stuff related to /launch)
@@ -125,12 +127,54 @@ public class TotalAnnihilationService {
     return getNativeGpgnet4taDir().resolve(name).toAbsolutePath();
   }
 
-  private List<String> getRegisterDplayCommand(String gameMod, Path gamePath, Path gameExe, String gameArgs, int gameId) {
-    Path exePath = resolveNativeBinary("talauncher.exe");
+  /**
+   * The ta-native a lobby game of this mod runs (see {@link NativeGame}), or null for the Windows program: always for
+   * rated games, and when the native talauncher, gpgnet4ta or maptool is missing but there is a TotalA.exe to use.
+   */
+  @Nullable
+  private Path nativeGame(String modTechnical, boolean isRated) throws IOException {
+    if (isOpenAnnihilation(modTechnical)) {
+      return null;
+    }
+    TotalAnnihilationPrefs prefs = preferencesService.getTotalAnnihilation(modTechnical);
+    Path exe = gameExe(prefs);
+    if (!NativeGame.isNative(exe)) {
+      return null;
+    }
+    if (isRated) {
+      logger.info("{} is not used for rated games: starting the original {} instead", exe, NativeGame.originalExe(exe));
+      return null;
+    }
+    try {
+      for (String helper : List.of("talauncher", "gpgnet4ta", "maptool")) {
+        NativeGame.helper(helper, exe, getNativeGpgnet4taDir());
+      }
+    } catch (IOException e) {
+      if (!Files.isRegularFile(exe.resolveSibling(NativeGame.originalExe(exe)))) {
+        throw e;
+      }
+      logger.warn("{}. Starting {} instead", e.getMessage(), NativeGame.originalExe(exe));
+      return null;
+    }
+    return exe;
+  }
+
+  /** File name of the Windows program for talauncher.exe to start. Rated games never run a recompiled one. */
+  private static Path windowsExe(TotalAnnihilationPrefs prefs, boolean isRated) {
+    Path exe = gameExe(prefs);
+    return NativeGame.isNative(exe) || isRated ? NativeGame.originalExe(exe) : exe.getFileName();
+  }
+
+  /** @param nativeGame the ta-native to register, or null for the original program (through wine on Linux/macOS) */
+  private List<String> getRegisterDplayCommand(String gameMod, Path gamePath, Path gameExe, String gameArgs, int gameId,
+                                               @Nullable Path nativeGame) throws IOException {
+    Path exePath = nativeGame != null ? NativeGame.helper("talauncher", nativeGame, getNativeGpgnet4taDir())
+        : resolveNativeBinary("talauncher.exe");
     Path logFile = preferencesService.getNewLogFile("registerdplay", gameId);
+    boolean wine = nativeGame == null && HostPlatform.runsExeThroughWine();
 
     List<String> command = new ArrayList<>();
-    if (HostPlatform.runsExeThroughWine()) {
+    if (wine) {
       command.addAll(WineCommand.get());
     }
 
@@ -140,7 +184,7 @@ public class TotalAnnihilationService {
         "--gamemod", gameMod,
         // Stored in the DirectPlay lobby registry and used by dplayx to start TotalA.exe, so under wine it must be a
         // Windows path (Z:\\...), not /Users/...
-        "--gamepath", HostPlatform.runsExeThroughWine() ? WineCommand.toWindowsPath(gamePath.toAbsolutePath()) : gamePath.toString(),
+        "--gamepath", wine ? WineCommand.toWindowsPath(gamePath.toAbsolutePath()) : gamePath.toString(),
         "--gameexe", gameExe.toString(),
         "--logfile", logFile.toString()
     ));
@@ -153,12 +197,13 @@ public class TotalAnnihilationService {
     return command;
   }
 
-  private List<String> getLaunchServerCommand(int port, boolean uac, int gameGUID) {
-    Path exePath = resolveNativeBinary("talauncher.exe");
+  private List<String> getLaunchServerCommand(int port, boolean uac, int gameGUID, @Nullable Path nativeGame) throws IOException {
+    Path exePath = nativeGame != null ? NativeGame.helper("talauncher", nativeGame, getNativeGpgnet4taDir())
+        : resolveNativeBinary("talauncher.exe");
     Path logFile = preferencesService.getNewLogFile("talauncher", gameGUID);
 
     List<String> command = new ArrayList<>();
-    if (HostPlatform.runsExeThroughWine()) {
+    if (nativeGame == null && HostPlatform.runsExeThroughWine()) {
       command.addAll(WineCommand.get());
     }
 
@@ -168,7 +213,7 @@ public class TotalAnnihilationService {
         "--logfile", logFile.toString()
     ));
 
-    if (uac) {
+    if (uac && nativeGame == null) {
       command.add("--uac");
     }
 
@@ -179,11 +224,12 @@ public class TotalAnnihilationService {
       String bindAddress, int consolePort, String gameMod, int gameId, Path gamePath, boolean autoLaunch, boolean lockOptions,
       boolean proactiveResend, int maxPacketSize, String gpgNetUrl, String demoCompilerUrl, @Nullable String ircUrl,
       Path logFile, int launchServerPort, boolean isRated, List<String> args, boolean openAnnihilation,
-      @Nullable String oaNetworkVersion
-  ) {
-    Path exePath = resolveNativeBinary(HostPlatform.helperName("gpgnet4ta"));
+      @Nullable String oaNetworkVersion, @Nullable Path nativeGame
+  ) throws IOException {
+    Path exePath = nativeGame != null ? NativeGame.helper("gpgnet4ta", nativeGame, getNativeGpgnet4taDir())
+        : resolveNativeBinary(HostPlatform.helperName("gpgnet4ta"));
 
-    // native gpgnet4ta on Linux; gpgnet4ta.exe directly on Windows, through wine on macOS
+    // native gpgnet4ta on Linux and for ta-native; gpgnet4ta.exe directly on Windows, through wine on macOS
     List<String> command = new ArrayList<>(HostPlatform.commandFor(exePath));
     command.addAll(List.of(
         "--lobbybindaddress", bindAddress,
@@ -194,14 +240,23 @@ public class TotalAnnihilationService {
         "--gpgnet", gpgNetUrl,
         "--logfile", logFile.toString(),
         "--launchserverport", String.valueOf(launchServerPort),
-        "--democompilerurl", demoCompilerUrl,
-        "--democompilertls", String.valueOf(clientProperties.getReplay().isCompilerTls()),
-        // if TLS won't connect, gpgnet4ta falls back to the plaintext port
-        "--democompilerplainport", String.valueOf(clientProperties.getReplay().getCompilerPlaintextFallbackPort()),
-        "--maxpacketsize", String.valueOf(maxPacketSize),
-        "--hashendpoint", clientProperties.getApi().getBaseUrl() + "/game/launch_codes",
-        "--hashtoken", fafService.getApiAccessToken()
+        "--maxpacketsize", String.valueOf(maxPacketSize)
     ));
+    if (nativeGame != null) {
+      // Built from gpgnet4ta's public source, which is older than the bundled one: it exits on options it does not know.
+      // The native talauncher reports no game file hashes, so it needs no access token either.
+      NativeGame.demoCompilerUrl(demoCompilerUrl, clientProperties.getReplay().isCompilerTls(),
+              clientProperties.getReplay().getCompilerPlaintextFallbackPort())
+          .ifPresent(url -> command.addAll(List.of("--democompilerurl", url)));
+    } else {
+      command.addAll(List.of(
+          "--democompilerurl", demoCompilerUrl,
+          "--democompilertls", String.valueOf(clientProperties.getReplay().isCompilerTls()),
+          // if TLS won't connect, gpgnet4ta falls back to the plaintext port
+          "--democompilerplainport", String.valueOf(clientProperties.getReplay().getCompilerPlaintextFallbackPort()),
+          "--hashendpoint", clientProperties.getApi().getBaseUrl() + "/game/launch_codes",
+          "--hashtoken", fafService.getApiAccessToken()));
+    }
 
     if (preferencesService.getClientRemoteConfiguration().getRepairAsymmetricAlliances() != null &&
         preferencesService.getClientRemoteConfiguration().getRepairAsymmetricAlliances()) {
@@ -381,6 +436,16 @@ public class TotalAnnihilationService {
     return startLaunchServer(modTechnical, gameGUID, OaLaunchServer.Mode.GAME);
   }
 
+  /** The launch server for a lobby game, which runs ta-native where the player chose it and the game is not rated. */
+  public Process startLaunchServer(String modTechnical, int gameGUID, boolean isRated) throws IOException {
+    Path nativeGame = nativeGame(modTechnical, isRated);
+    if (nativeGame == null) {
+      return startLaunchServer(modTechnical, gameGUID, OaLaunchServer.Mode.GAME);
+    }
+    stopOaLaunchServer();
+    return startTalauncher(gameGUID, nativeGame);
+  }
+
   /**
    * @return the talauncher process, or null when nothing needs supervising: it was already running and
    * healthy, or the mod runs on Open Annihilation, whose launch server lives inside this client
@@ -391,14 +456,15 @@ public class TotalAnnihilationService {
       return null;
     }
     stopOaLaunchServer();
-    return startTalauncher(modTechnical, gameGUID);
+    return startTalauncher(gameGUID, null);
   }
 
-  private Process startTalauncher(String modTechnical, int gameGUID) throws IOException {
+  private Process startTalauncher(int gameGUID, @Nullable Path nativeGame) throws IOException {
     // isAlive: talauncher exits with a crashed game (seen under wine); without it the client kept reporting a
     // "healthy" launch server that no longer listened, and every Start in the lobby failed to launch the game.
     if (launchServerProcess != null && launchServerProcess.isAlive() &&
         launchServerKeepAliveTimerTask != null && launchServerKeepAliveTimerTask.retries == 10 &&
+        Objects.equals(nativeGame, this.launchServerNativeGame) &&
         preferencesService.getPreferences().getRequireUacEnabled() == this.launchServerHasUac) {
       logger.info("[startLaunchServer] already started, is healthy and should have required UAC");
       // an Open Annihilation game in between pointed launchServerPort at its own launch server
@@ -406,25 +472,30 @@ public class TotalAnnihilationService {
       return null;
     }
 
+    // A talauncher that is still up for the other kind of game (wine or native) gets no more keepalives, so it ends itself
     this.talauncherPort = getFreeTcpPort();
+    List<String> startLaunchServerCommand = getLaunchServerCommand(this.talauncherPort,
+        preferencesService.getPreferences().getRequireUacEnabled(), gameGUID, nativeGame);
     this.launchServerPort = this.talauncherPort;
     this.launchServerHasUac = preferencesService.getPreferences().getRequireUacEnabled();
 
     if (launchServerKeepAliveTimer != null) {
       launchServerKeepAliveTimer.cancel();
     }
-    launchServerKeepAliveTimer = new Timer();
+    Timer keepAliveTimer = new Timer();
+    launchServerKeepAliveTimer = keepAliveTimer;
     launchServerKeepAliveTimerTask = new KeepAliveTimerTask();
     launchServerKeepAliveTimer.scheduleAtFixedRate(launchServerKeepAliveTimerTask, 0, 1000);
 
     logger.info("[startLaunchServer] starting on port {}", this.launchServerPort);
-    List<String> startLaunchServerCommand = getLaunchServerCommand(this.launchServerPort, this.launchServerHasUac, gameGUID);
     // Keep cwd at the bundled lib/bin so child processes spawned by relative name
     // (maptool.exe, etc.) are found there — the override dir only contains gpgnet4ta's own
     // bundle. Override binaries still find their own DLLs via Windows DLL-search-order step 1
     // (EXE's own directory).
-    this.launchServerProcess = launch(getNativeGpgnet4taDir(), startLaunchServerCommand);
-    this.launchServerProcess.onExit().thenRun(() -> launchServerKeepAliveTimer.cancel());
+    this.launchServerProcess = launch(getNativeGpgnet4taDir(), startLaunchServerCommand, nativeGame);
+    this.launchServerNativeGame = nativeGame;
+    // this process's own timer: by the time it ends, a newer launch server may have another one
+    this.launchServerProcess.onExit().thenRun(keepAliveTimer::cancel);
     return this.launchServerProcess;
   }
 
@@ -520,6 +591,8 @@ public class TotalAnnihilationService {
       Path oaExe = oaInstallationService.ensureExecutable(modTechnical).join();
       oaProfileInstaller.ensureInstalled(modTechnical, prefs.getInstalledPath());
       command = OaCommands.offline(oaExe, prefs.getInstalledPath(), true, prefs.getOaExtraArgs());
+    } else if (NativeGame.isNative(gameExe(prefs))) {
+      command = NativeGame.offlineCommand(gameExe(prefs), prefs.getCommandLineOptions());
     } else {
       command = getTotalACommand(gameExe(prefs));
       String options = prefs.getCommandLineOptions();
@@ -542,7 +615,7 @@ public class TotalAnnihilationService {
       throw new IOException("No installation folder is set for " + modTechnical);
     }
     return launch(getNativeGpgnet4taDir(), getRegisterDplayCommand(prefs.getBaseGameName(), prefs.getInstalledPath(),
-        gameExe(prefs).getFileName(), prefs.getCommandLineOptions(), 0)).waitFor();
+        windowsExe(prefs, false), prefs.getCommandLineOptions(), 0, null)).waitFor();
   }
 
   public Process startGameOffline(String modTechnical, List<String> args) throws IOException {
@@ -552,6 +625,10 @@ public class TotalAnnihilationService {
       oaProfileInstaller.ensureInstalled(modTechnical, prefs.getInstalledPath());
       return launch(prefs.getInstalledPath(), OaCommands.offline(oaExe, prefs.getInstalledPath(),
           true, prefs.getOaExtraArgs()));
+    }
+    if (NativeGame.isNative(gameExe(prefs))) {
+      return launch(prefs.getInstalledPath(),
+          NativeGame.offlineCommand(gameExe(prefs), prefs.getCommandLineOptions()), gameExe(prefs));
     }
     startLaunchServer(modTechnical, 0);
 
@@ -565,13 +642,14 @@ public class TotalAnnihilationService {
                            boolean isRated) throws IOException {
     TotalAnnihilationPrefs prefs = preferencesService.getTotalAnnihilation(modTechnical);
     boolean openAnnihilation = isOpenAnnihilation(modTechnical);
+    Path nativeGame = openAnnihilation ? null : nativeGame(modTechnical, isRated);
     this.freePort47624(openAnnihilation);
     this.consolePort = getFreeTcpPort();
 
     if (!openAnnihilation) {
-      List<String> registerDplayCommand = getRegisterDplayCommand(prefs.getBaseGameName(), prefs.getInstalledPath(), gameExe(prefs).getFileName(), prefs.getCommandLineOptions(), uid);
+      List<String> registerDplayCommand = getRegisterDplayCommand(prefs.getBaseGameName(), prefs.getInstalledPath(), windowsExe(prefs, isRated), prefs.getCommandLineOptions(), uid, nativeGame);
       try {
-        this.launch(getNativeGpgnet4taDir(), registerDplayCommand).waitFor();
+        this.launch(getNativeGpgnet4taDir(), registerDplayCommand, nativeGame).waitFor();
       } catch (InterruptedException e) {
         logger.warn("Interrupted exception waiting for dplay registration: {}", e.getMessage());
       }
@@ -595,8 +673,12 @@ public class TotalAnnihilationService {
         false, proactiveResend, maxPacketSize, gpgNetUrl, demoCompilerUrl, ircUrl,
         preferencesService.getNewLogFile("game", uid), this.launchServerPort, isRated, additionalArgs, openAnnihilation,
         openAnnihilation && !LibraryGameInfo.isLibraryMod(modTechnical)
-            ? oaProfileInstaller.networkVersion(modTechnical).orElse(null) : null);
+            ? oaProfileInstaller.networkVersion(modTechnical).orElse(null) : null, nativeGame);
 
+    if (nativeGame != null) {
+      // gpgnet4ta looks for maptool in its working directory
+      return launch(NativeGame.helper("maptool", nativeGame, getNativeGpgnet4taDir()).getParent(), gpgnet4taCommand, nativeGame);
+    }
     return launch(getNativeGpgnet4taDir(), gpgnet4taCommand);
   }
 
@@ -632,13 +714,13 @@ public class TotalAnnihilationService {
         return launch(prefs.getInstalledPath(), OaCommands.playDemo(oaExe, prefs.getInstalledPath(), demo,
             prefs.getOaExtraArgs()));
       }
-      if (!Files.isRegularFile(gameExe(prefs))) {
+      if (!Files.isRegularFile(prefs.getInstalledPath().resolve(windowsExe(prefs, false)))) {
         throw new IOException("Open Annihilation cannot play this replay: " + refusal);
       }
       // The mod install also holds a working TotalA.exe: let the Cavedog stack play it
       logger.warn("Open Annihilation refused replay {} ({}); falling back to TotalA.exe", replayId, refusal);
       openAnnihilation = false;
-      startTalauncher(modTechnical, replayId);
+      startTalauncher(replayId, null);
     }
 
     this.freePort47624(openAnnihilation);
@@ -648,8 +730,8 @@ public class TotalAnnihilationService {
     // asks for a /searchjoin. No DirectPlay registration is needed for OA.
     if (!openAnnihilation) {
       List<String> registerDplayCommand = getRegisterDplayCommand(
-          prefs.getBaseGameName(), prefs.getInstalledPath(), gameExe(prefs).getFileName(),
-          prefs.getCommandLineOptions(), replayId);
+          prefs.getBaseGameName(), prefs.getInstalledPath(), windowsExe(prefs, false),
+          prefs.getCommandLineOptions(), replayId, null);
       try {
         this.launch(getNativeGpgnet4taDir(), registerDplayCommand).waitFor();
       } catch (InterruptedException e) {
@@ -676,7 +758,7 @@ public class TotalAnnihilationService {
    * Frees the enumeration port. Open Annihilation does not use DirectPlay, so there is no dplaysvr.exe
    * to kill on its behalf; stale gpgnet4ta processes still hold the port.
    */
-  private void freePort47624(boolean openAnnihilation) {
+  void freePort47624(boolean openAnnihilation) {
     try {
       if (com.faforever.client.os.OsPlatform.isLinux()) {
         for (String executable : openAnnihilation ? List.of("gpgnet4ta") : List.of("dplaysvr.exe", "gpgnet4ta")) {
@@ -707,7 +789,18 @@ public class TotalAnnihilationService {
 
   @NotNull
   private Process launch(Path launchWorkingDirectory, List<String> launchCommand) throws IOException {
+    return launch(launchWorkingDirectory, launchCommand, null);
+  }
+
+  /** @param nativeGame the ta-native that this command is for or starts, or null for the original programs */
+  @NotNull
+  Process launch(Path launchWorkingDirectory, List<String> launchCommand, @Nullable Path nativeGame) throws IOException {
     ProcessBuilder processBuilder = new ProcessBuilder();
+    if (nativeGame != null) {
+      processBuilder.environment().put("TA_NATIVE", nativeGame.toAbsolutePath().toString());
+      // ta-native inherits talauncher's output. Nobody reads it here, and a full pipe would freeze the game; it is in the log files.
+      processBuilder.redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD);
+    }
     processBuilder.directory(launchWorkingDirectory.toFile());
     processBuilder.command(launchCommand);
 

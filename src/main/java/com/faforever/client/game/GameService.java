@@ -1591,15 +1591,15 @@ public class GameService implements InitializingBean {
                 pendingLibraryHost ? library.expansions() : totalAnnihilationService.libraryJoinExpansions(library.expansions()),
                 pendingLibraryHost ? libraryHostMapKey(gameLaunchMessage.getMapname()) : null));
           }
-          Process launchServerProcess = noCatch(() -> totalAnnihilationService.startLaunchServer(modTechnical, uid));
+          boolean isRated = availableLeaderboards.stream().anyMatch(
+              lb -> lb.getTechnicalName().equals(gameLaunchMessage.getRatingType()));
+
+          Process launchServerProcess = noCatch(() -> totalAnnihilationService.startLaunchServer(modTechnical, uid, isRated));
           totalAnnihilationService.configureOaHost(modTechnical, libraryHostMapKey(gameLaunchMessage.getMapname()));
           spawnGenericTerminationListener(launchServerProcess);
 
           String demoCompilerUrl = String.format("%s:%s/%s",
               clientProperties.getReplay().getRemoteHost(), clientProperties.getReplay().getCompilerPort(), uid);
-
-          boolean isRated = availableLeaderboards.stream().anyMatch(
-              lb -> lb.getTechnicalName().equals(gameLaunchMessage.getRatingType()));
 
           log.info("[startGame] ratingType={}, isRated={}", gameLaunchMessage.getRatingType(), isRated);
 

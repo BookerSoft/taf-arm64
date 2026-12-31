@@ -28,8 +28,8 @@ import org.springframework.context.ApplicationListener;
 public final class MouseButtonsAgent implements ApplicationListener<ApplicationEvent> {
     private static volatile boolean started;
     private static final String BUTTON_ID = "tafMouseButtonsButton";
-    private static final File HELPER = new File(System.getProperty("user.home"),
-            ".taforever/mac-fixes/pausekey/taf-input.exe");
+    private static final File HELPER = new File(
+            System.getProperty("taf.dataDir", System.getProperty("user.home") + "/.taforever"), "mac-fixes/pausekey/taf-input.exe");
 
     @Override
     public void onApplicationEvent(ApplicationEvent event) {

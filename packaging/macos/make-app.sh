@@ -10,6 +10,8 @@
 # Usage (from the repository root, on macOS):
 #   packaging/macos/make-app.sh [--version 2026.12.1] [--arch arm64|x86_64] [--jre 21] [--out build/macos] [--skip-build]
 #                               [--wine cx|gcenx] [--cx-wine-dir /Volumes/untitled/wine-build/install]
+#                               [--native-launch-dir DIR]   (folder with native talauncher, gpgnet4ta and maptool)
+#                               [--native-client]   ("TA Forever Native.app": its own settings, logs and cache in ~/.taforever-native)
 #
 # Building needs a JDK 19 or 20 (the Gradle 8.3 wrapper does not run on 21+). Set BUILD_JAVA_HOME, or the
 # script asks /usr/libexec/java_home for 20, then 19. The bundled runtime (--jre) can be newer; default 21 LTS.
@@ -22,9 +24,11 @@ OUT="build/macos"
 SKIP_BUILD=false
 WINE_KIND="cx"
 CX_WINE_DIR="/Volumes/untitled/wine-build/install"
+NATIVE_LAUNCH_DIR=""
 ARCH="$(uname -m)"
 APP_NAME="TA Forever"
 BUNDLE_ID="com.taforever.client"
+DATA_FOLDER=".taforever"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -35,7 +39,9 @@ while [ $# -gt 0 ]; do
     --wine) WINE_KIND="$2"; shift 2 ;;
     --arch) ARCH="$2"; shift 2 ;;
     --cx-wine-dir) CX_WINE_DIR="$2"; shift 2 ;;
-    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+    --native-launch-dir) NATIVE_LAUNCH_DIR="$2"; shift 2 ;;
+    --native-client) APP_NAME="TA Forever Native"; BUNDLE_ID="com.taforever.client.native"; DATA_FOLDER=".taforever-native"; shift ;;
+    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -201,6 +207,17 @@ for f in faf-uid natives/bin/gpgnet4ta natives/bin/maptool natives/bin/compare_a
   rm -f "$RES/app/natives/${f#natives/}"
 done
 
+# Optional: native talauncher, gpgnet4ta and maptool for players who choose ta-native as their game program (NativeGame.java).
+# ta-native itself is made from the player's own TotalA.exe, so it never goes into the app.
+if [ -n "$NATIVE_LAUNCH_DIR" ]; then
+  mkdir -p "$RES/app/natives/bin/ta-native"
+  for f in talauncher gpgnet4ta maptool; do
+    [ -x "$NATIVE_LAUNCH_DIR/$f" ] || { echo "$NATIVE_LAUNCH_DIR/$f not found (--native-launch-dir)." >&2; exit 1; }
+    lipo -archs "$NATIVE_LAUNCH_DIR/$f" | tr ' ' '\n' | grep -qx "$ARCH" || { echo "$NATIVE_LAUNCH_DIR/$f is not built for $ARCH." >&2; exit 1; }
+    cp "$NATIVE_LAUNCH_DIR/$f" "$RES/app/natives/bin/ta-native/"
+  done
+fi
+
 tar -xzf "$WORK/jre-$JRE_NAME.tar.gz" -C "$RES/jre" --strip-components 1
 [ -x "$RES/jre/Contents/Home/bin/java" ] || { echo "Unexpected JRE layout." >&2; exit 1; }
 
@@ -350,17 +367,31 @@ cat > "$CONTENTS/MacOS/taf-client" <<'LAUNCHER'
 #!/bin/bash
 CONTENTS="$(cd "$(dirname "$0")/.." && pwd)"
 RES="$CONTENTS/Resources"
+# This app's name and its folder for settings, logs and cache (written by make-app.sh)
+APP_NAME="@APP_NAME@"
+DATA_DIR="$HOME/@DATA_FOLDER@"
 LOG_DIR="$HOME/Library/Logs/TAForever"
+[ "$DATA_DIR" = "$HOME/.taforever" ] || LOG_DIR="$DATA_DIR/logs"
+
+# An app with its own folder starts with a copy of the settings of the regular client, once
+if [ "$DATA_DIR" != "$HOME/.taforever" ] && [ ! -e "$DATA_DIR" ]; then
+  mkdir -p "$DATA_DIR/mac-fixes/pausekey"; chmod 700 "$DATA_DIR"
+  for f in client.prefs wine-default.conf wine-launch.properties mac-fixes/pausekey/taf-input.ini; do
+    [ -f "$HOME/.taforever/$f" ] && cp -p "$HOME/.taforever/$f" "$DATA_DIR/$f"
+  done
+fi
 mkdir -p "$LOG_DIR"
 exec >>"$LOG_DIR/launcher.log" 2>&1
 echo "=== $(date) starting $CONTENTS"
+export TAF_DATA_DIR="$DATA_DIR"                                      # for bin/wine (wine-wrapper.sh)
+export TA_INPUT_INI="$DATA_DIR/mac-fixes/pausekey/taf-input.ini"     # for ta-native
 
 JAVA="$RES/jre/Contents/Home/bin/java"
 WINE_APP="$(ls -d "$RES"/wine/*.app 2>/dev/null | head -1)"
 WINE="$WINE_APP/Contents/Resources/wine/bin/wine"
 # ~/.taforever/wine-default.conf (optional): TAF_WINE=/path/to/wine and WINEPREFIX=/path/to/prefix make another wine
 # the default; values already set in the environment win. Delete the file to go back to the bundled wine.
-WINE_DEFAULT_CONF="$HOME/.taforever/wine-default.conf"
+WINE_DEFAULT_CONF="$DATA_DIR/wine-default.conf"
 if [ -f "$WINE_DEFAULT_CONF" ]; then
   while IFS='=' read -r key value; do
     value="${value/#\~/$HOME}"
@@ -466,7 +497,7 @@ fi
 
 # TA input helper (mouse buttons -> keys, Cmd+P -> Pause): the wine wrapper starts it from ~/.taforever/mac-fixes/pausekey,
 # where its settings (taf-input.ini) are kept. Install or update the exe; keep the player's settings once they exist.
-PK_SRC="$RES/mac-fixes/pausekey"; PK_DIR="$HOME/.taforever/mac-fixes/pausekey"
+PK_SRC="$RES/mac-fixes/pausekey"; PK_DIR="$DATA_DIR/mac-fixes/pausekey"
 if [ -f "$PK_SRC/taf-input.exe" ]; then
   mkdir -p "$PK_DIR"
   cmp -s "$PK_SRC/taf-input.exe" "$PK_DIR/taf-input.exe" || { cp "$PK_SRC/taf-input.exe" "$PK_DIR/"; echo "--- installed $PK_DIR/taf-input.exe"; }
@@ -490,16 +521,18 @@ fi
 # The client resolves lib/ and natives/ relative to the working directory
 cd "$RES/app" || exit 1
 exec "$JAVA" \
-  -Xdock:name="TA Forever" -Xdock:icon="$RES/taf.icns" \
+  -Xdock:name="$APP_NAME" -Xdock:icon="$RES/taf.icns" \
   -Xmx1024m -XX:ConcGCThreads=1 -XX:ParallelGCThreads=1 -XX:+UseG1GC -XX:+HeapDumpOnOutOfMemoryError \
   -javaagent:lib/webview-patch.jar \
   -DnativeDir=natives \
   -Dprism.dirtyopts=false -Dprism.forceGPU=true \
   -Djava.library.path=. \
+  "-Dtaf.dataDir=$DATA_DIR" \
   "-Dtaf.wineCommand=$WINE" \
   "-Dtaf.winetricks=$RES/winetricks/winetricks" \
   -cp "lib/*" com.faforever.client.Main "$@"
 LAUNCHER
+sed -i '' -e "s/@APP_NAME@/$APP_NAME/" -e "s/@DATA_FOLDER@/$DATA_FOLDER/" "$CONTENTS/MacOS/taf-client"
 chmod +x "$CONTENTS/MacOS/taf-client"
 
 # Downloaded content carries quarantine flags; strip them and ad-hoc sign so Gatekeeper lets a local build run.
@@ -510,4 +543,4 @@ echo "==> Done: $APP ($(du -sh "$APP" | cut -f1))"
 echo "    JRE:  $JRE_NAME"
 echo "    winetricks: $WINETRICKS_TAG$( [ -n "$CABEXTRACT" ] && echo ", cabextract bundled" )"
 echo "    Wine: $WINE_TAG ($WINE_APP), prefix defaults to ~/.wine-taf"
-echo "    Logs: ~/Library/Logs/TAForever/launcher.log and ~/.taforever/logs/client.log"
+echo "    Settings, logs and cache: ~/$DATA_FOLDER"

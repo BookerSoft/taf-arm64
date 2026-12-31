@@ -28,7 +28,7 @@ done
 # Input helper (Cmd+P -> Pause, mouse button mapping; settings in taf-input.ini): start it beside the game lobby
 # (gpgnet4ta.exe) or a game started directly (TotalA.exe, e.g. from Mod Test); it exits when the game is gone, and a
 # second copy exits at once (named mutex). TAF_INPUT_LOG=1 logs what it sees to taf-input.log next to it.
-PAUSEKEY="$HOME/.taforever/mac-fixes/pausekey/taf-input.exe"
+PAUSEKEY="${TAF_DATA_DIR:-$HOME/.taforever}/mac-fixes/pausekey/taf-input.exe"
 case "$1" in
   *gpgnet4ta.exe|*[Tt]otal[Aa].exe|*TOTALA.EXE|*[Tt][Aa]-[Nn]ative.exe|*TA-NATIVE.EXE)
     if [ -f "$PAUSEKEY" ]; then
