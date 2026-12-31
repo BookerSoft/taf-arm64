@@ -199,8 +199,29 @@ public class TotalAnnihilationServiceNativeTest {
   }
 
   @Test
-  public void missingHelperFallsBackToTheOriginal() throws IOException {
+  public void missingHelperIsAnErrorWhereTaNativeIsChosen() throws IOException {
     Files.delete(game.resolve("maptool"));
+    assertThrows(IOException.class, () -> service.startLaunchServer(MOD, 1, false));
+    assertEquals(0, started.size());
+  }
+
+  @Test
+  public void missingHelperIsAnErrorInTheNativeClient() throws IOException {
+    Files.delete(game.resolve("maptool"));
+    prefs.setInstalledExePath(game.resolve("TotalA.exe"));
+    System.setProperty("taf.dataDir", dir.resolve(".taforever-native").toString());
+    try {
+      assertThrows(IOException.class, () -> service.startLaunchServer(MOD, 1, false));
+    } finally {
+      System.clearProperty("taf.dataDir");
+    }
+    assertEquals(0, started.size());
+  }
+
+  @Test
+  public void missingHelperFallsBackToTheOriginalWhereThatIsChosen() throws IOException {
+    Files.delete(game.resolve("maptool"));
+    prefs.setInstalledExePath(game.resolve("TotalA.exe"));
     lobbyGame(false);
 
     assertTrue(started.get(0).program().endsWith("talauncher.exe"));

@@ -42,11 +42,11 @@ public final class NativeGame {
   }
 
   /**
-   * A native helper ({@code talauncher}, {@code gpgnet4ta}, {@code maptool}): the one beside ta-native, or else the one that came with
-   * the client in {@code <natives>/bin/ta-native/}.
+   * A native helper ({@code talauncher}, {@code gpgnet4ta}, {@code maptool}): the one that came with the client in
+   * {@code <natives>/bin/ta-native/}, which runs on any Mac, or else the one beside ta-native.
    */
   static Path helper(String name, Path installedExe, Path bundledBinDir) throws IOException {
-    List<Path> places = List.of(installedExe.resolveSibling(name), bundledBinDir.resolve(BUNDLE).resolve(name));
+    List<Path> places = List.of(bundledBinDir.resolve(BUNDLE).resolve(name), installedExe.resolveSibling(name));
     for (Path place : places) {
       if (Files.isRegularFile(place) && Files.isExecutable(place)) {
         return place.toAbsolutePath();

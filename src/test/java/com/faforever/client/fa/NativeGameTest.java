@@ -42,12 +42,12 @@ public class NativeGameTest {
   }
 
   @Test
-  public void helperBesideTheGameComesFirst() throws IOException {
-    Path bundled = program("app/bin/ta-native/talauncher");
+  public void helperOfTheClientComesFirst() throws IOException {
     Path game = dir.resolve("game/ta-native");
-    assertEquals(bundled, NativeGame.helper("talauncher", game, dir.resolve("app/bin")));
     Path own = program("game/talauncher");
     assertEquals(own, NativeGame.helper("talauncher", game, dir.resolve("app/bin")));
+    Path bundled = program("app/bin/ta-native/talauncher");
+    assertEquals(bundled, NativeGame.helper("talauncher", game, dir.resolve("app/bin")));
   }
 
   @Test

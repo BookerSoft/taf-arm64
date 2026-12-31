@@ -129,7 +129,7 @@ public class TotalAnnihilationService {
 
   /**
    * The ta-native a lobby game of this mod runs (see {@link NativeGame}), or null for the Windows program: always for
-   * rated games, and when the native talauncher, gpgnet4ta or maptool is missing but there is a TotalA.exe to use.
+   * rated games, and when the native talauncher, gpgnet4ta or maptool is missing and TotalA.exe is the program chosen.
    */
   @Nullable
   private Path nativeGame(String modTechnical, boolean isRated) throws IOException {
@@ -150,7 +150,9 @@ public class TotalAnnihilationService {
         NativeGame.helper(helper, exe, getNativeGpgnet4taDir());
       }
     } catch (IOException e) {
-      if (!Files.isRegularFile(exe.resolveSibling(NativeGame.originalExe(exe)))) {
+      // Never silently through wine where the player wants ta-native: chosen as the mod's program, or by using the native client
+      if (NativeGame.isNative(prefs.getInstalledExePath()) || System.getProperty(com.faforever.client.os.DataFolder.PROPERTY, "").endsWith("-native")
+          || !Files.isRegularFile(exe.resolveSibling(NativeGame.originalExe(exe)))) {
         throw e;
       }
       logger.warn("{}. Starting {} instead", e.getMessage(), NativeGame.originalExe(exe));

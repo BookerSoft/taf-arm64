@@ -89,6 +89,8 @@ check_sha256() { # <file> <expected hex>
   fi
 }
 
+[ "$DATA_FOLDER" = ".taforever" ] || [ -n "$NATIVE_LAUNCH_DIR" ] || { echo "--native-client needs --native-launch-dir: without the native talauncher, gpgnet4ta and maptool no lobby game can start ta-native." >&2; exit 2; }
+
 # ---------------------------------------------------------------- 1. client
 if [ "$SKIP_BUILD" = false ]; then
   if [ -z "${BUILD_JAVA_HOME:-}" ]; then
@@ -214,8 +216,9 @@ if [ -n "$NATIVE_LAUNCH_DIR" ]; then
   for f in talauncher gpgnet4ta maptool; do
     [ -x "$NATIVE_LAUNCH_DIR/$f" ] || { echo "$NATIVE_LAUNCH_DIR/$f not found (--native-launch-dir)." >&2; exit 1; }
     lipo -archs "$NATIVE_LAUNCH_DIR/$f" | tr ' ' '\n' | grep -qx "$ARCH" || { echo "$NATIVE_LAUNCH_DIR/$f is not built for $ARCH." >&2; exit 1; }
-    cp "$NATIVE_LAUNCH_DIR/$f" "$RES/app/natives/bin/ta-native/"
   done
+  # with the Qt they need, so that they run on Macs without Homebrew
+  python3 "$REPO/packaging/macos/bundle-native-helpers.py" "$NATIVE_LAUNCH_DIR" "$RES/app/natives/bin/ta-native"
 fi
 
 tar -xzf "$WORK/jre-$JRE_NAME.tar.gz" -C "$RES/jre" --strip-components 1
