@@ -1,9 +1,9 @@
 package com.faforever.client.player;
 
 import com.faforever.client.audio.AudioService;
-import com.faforever.client.config.ClientProperties;
 import com.faforever.client.i18n.I18n;
 import com.faforever.client.notification.NotificationService;
+import com.faforever.client.preferences.Preferences;
 import com.faforever.client.preferences.PreferencesService;
 import com.google.common.eventbus.EventBus;
 import org.junit.Before;
@@ -11,6 +11,10 @@ import org.junit.Test;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.MockitoAnnotations;
+
+import java.util.List;
+
+import static org.mockito.Mockito.when;
 
 public class FriendOnlineNotifierTest {
   @Mock
@@ -24,6 +28,7 @@ public class FriendOnlineNotifierTest {
   @Mock
   private PlayerService playerService;
 
+  @Mock
   private PreferencesService preferencesService;
 
   private FriendOnlineNotifier instance;
@@ -31,8 +36,7 @@ public class FriendOnlineNotifierTest {
   @Before
   public void setUp() throws Exception {
     MockitoAnnotations.initMocks(this);
-    preferencesService = new PreferencesService(new ClientProperties());
-    preferencesService.afterPropertiesSet();
+    when(preferencesService.getPreferences()).thenReturn(new Preferences(List.of()));
 
     instance = new FriendOnlineNotifier(notificationService, i18n, eventBus, audioService, playerService, preferencesService);
   }

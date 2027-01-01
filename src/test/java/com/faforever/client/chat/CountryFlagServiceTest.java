@@ -1,6 +1,7 @@
 package com.faforever.client.chat;
 
 import com.faforever.client.i18n.I18n;
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -20,6 +21,7 @@ import static org.mockito.Mockito.when;
 @RunWith(MockitoJUnitRunner.class)
 public class CountryFlagServiceTest {
 
+  private final Locale defaultLocale = Locale.getDefault();
   private CountryFlagService service;
 
   @Mock
@@ -29,6 +31,12 @@ public class CountryFlagServiceTest {
   public void setUp() {
     when(i18n.getCountryNameLocalized(anyString())).thenReturn(""); //Default result to avoid nullPointers
     service = new CountryFlagService(i18n);
+  }
+
+  /** The tests share one JVM: a Danish default would make other tests format 9.98 as 9,98. */
+  @After
+  public void restoreLocale() {
+    Locale.setDefault(defaultLocale);
   }
 
   @Test
