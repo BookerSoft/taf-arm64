@@ -144,7 +144,13 @@ public class PreferencesService implements InitializingBean {
    *  the old behaviour when the synchronous fetch threw on network error). */
   public ClientConfiguration getClientRemoteConfiguration() {
     try {
-      return clientRemoteConfigurationFuture.join();
+      ClientConfiguration configuration = clientRemoteConfigurationFuture.join();
+      // The client ends when the "no connection" dialog is closed, so nothing goes on without the configuration until
+      // then. Only the JavaFX thread must not wait: it is the one that shows the dialog, and both would wait forever.
+      if (configuration == null && noConnectionDialogClosed != null && !Platform.isFxApplicationThread()) {
+        noConnectionDialogClosed.await();
+      }
+      return configuration;
     } catch (Exception e) {
       logger.warn("Failed to fetch remote client configuration", e);
       return null;
@@ -534,7 +540,9 @@ public class PreferencesService implements InitializingBean {
     return getFafDataDirectory().resolve("languages");
   }
 
-  boolean warnedUnknownHostException = false;
+  /** Set once fetching the remote configuration has failed and the dialog about it is on its way. */
+  private volatile CountDownLatch noConnectionDialogClosed;
+
   private ClientConfiguration doGetClientRemoteConfiguration() {
 
     try {
@@ -547,30 +555,35 @@ public class PreferencesService implements InitializingBean {
       return clientConfiguration;
     }
     catch(IOException e) {
-      if (warnedUnknownHostException == false) {
-        warnedUnknownHostException = true;
-        CountDownLatch waitForUserInput = new CountDownLatch(1);
-        JavaFxUtil.runLater(() -> {
-          Alert alert = new Alert(AlertType.ERROR);
-          alert.setTitle("Error");
-          alert.setHeaderText("Failed to Retrieve Remote Configuration from server.\nPlease check your internet connectivity and DNS settings.");
-          alert.setContentText(String.format("%s\n%s", e.getClass(), e.getMessage()));
-
-          Stage alertStage = (Stage) alert.getDialogPane().getScene().getWindow();
-          alertStage.setAlwaysOnTop(true);
-          alert.initModality(Modality.APPLICATION_MODAL);
-
-          alert.showAndWait();
-          waitForUserInput.countDown();
-
-          // Terminate the application after user closes the alert
-          Platform.exit();
-          System.exit(0);
-        });
-        noCatch((NoCatchRunnable) waitForUserInput::await);
-      }
+      logger.warn("Failed to fetch remote client configuration", e);
+      CountDownLatch closed = new CountDownLatch(1);
+      JavaFxUtil.runLater(() -> {
+        showNoConnectionDialog(e);
+        closed.countDown();
+        exitClient();
+      });
+      noConnectionDialogClosed = closed;
       return null;
     }
+  }
+
+  /** Returns when the player has closed the dialog. */
+  void showNoConnectionDialog(IOException e) {
+    Alert alert = new Alert(AlertType.ERROR);
+    alert.setTitle("Error");
+    alert.setHeaderText("Failed to Retrieve Remote Configuration from server.\nPlease check your internet connectivity and DNS settings.");
+    alert.setContentText(String.format("%s\n%s", e.getClass(), e.getMessage()));
+
+    Stage alertStage = (Stage) alert.getDialogPane().getScene().getWindow();
+    alertStage.setAlwaysOnTop(true);
+    alert.initModality(Modality.APPLICATION_MODAL);
+
+    alert.showAndWait();
+  }
+
+  void exitClient() {
+    Platform.exit();
+    System.exit(0);
   }
 
   public void setLoggingLevel() {
@@ -603,7 +616,8 @@ public class PreferencesService implements InitializingBean {
     }
     // Without the server's configuration (still loading, or offline) the player's own choice stands: waiting for
     // it here could block the caller, and falling back to TotalA.exe would break an OA-only install.
-    ClientConfiguration configuration = clientRemoteConfigurationFuture.isDone() ? getClientRemoteConfiguration() : null;
+    ClientConfiguration configuration = clientRemoteConfigurationFuture.isDone()
+        && !clientRemoteConfigurationFuture.isCompletedExceptionally() ? clientRemoteConfigurationFuture.join() : null;
     if (configuration == null) {
       return prefs.isOpenAnnihilation();
     }

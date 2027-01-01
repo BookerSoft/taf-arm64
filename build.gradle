@@ -269,6 +269,8 @@ compileTestJava {
   include '**/mod/FeaturedModInstallControllerEngineTest.java'
   // Engine updates setting: saved TAF_MANAGED/EXISTING preferences migrate to TAF/OWN_INSTALL.
   include '**/preferences/EngineUpdatesMigrationTest.java'
+  // Starting without a connection shows a dialog instead of freezing.
+  include '**/preferences/PreferencesServiceOfflineTest.java'
   include '**/assetserver/**'
   // Friend/foe dialog behind the "+" on the chat Friends / Foes headers (issue #44): paging, filtering, add/remove.
   include '**/chat/SocialPlayerPickerControllerTest.java'

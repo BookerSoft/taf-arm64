@@ -46,6 +46,7 @@ import org.mockito.junit.MockitoJUnitRunner;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 
@@ -716,5 +717,28 @@ public class WagerControllerTest extends AbstractPlainJavaFxTest {
 
     runOnFxThreadAndWait(() -> instance.sharesModeToggle.setSelected(true));
     assertThat(Double.parseDouble(instance.buySharesField.getText()), closeTo(10, 0.1));
+  }
+
+  /** Where 9.98 is written 9,98, the amount the switch fills in must be readable again. */
+  @Test
+  public void switchingUnitWorksWithADecimalComma() {
+    Locale before = Locale.getDefault();
+    Locale.setDefault(Locale.GERMANY);
+    try {
+      navigateToAndPickGame();
+      runOnFxThreadAndWait(() -> instance.buySharesField.setText("10,5"));
+      selectLpMode();
+      assertThat(Double.parseDouble(instance.buySharesField.getText()) > 0, is(true));
+
+      runOnFxThreadAndWait(() -> instance.sharesModeToggle.setSelected(true));
+      String shares = instance.buySharesField.getText();
+      assertThat(shares.contains(","), is(true));
+      assertThat(Double.parseDouble(shares.replace(',', '.')), closeTo(10.5, 0.1));
+
+      selectLpMode();
+      assertThat(instance.buySharesField.getText().isBlank(), is(false));
+    } finally {
+      Locale.setDefault(before);
+    }
   }
 }

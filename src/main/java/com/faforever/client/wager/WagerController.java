@@ -70,6 +70,7 @@ import org.springframework.beans.factory.config.ConfigurableBeanFactory;
 import org.springframework.context.annotation.Scope;
 import org.springframework.stereotype.Component;
 
+import java.text.DecimalFormatSymbols;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -1212,9 +1213,14 @@ public class WagerController extends AbstractViewController<Node> {
     return cause.getClass().getSimpleName();
   }
 
+  /** Reads an amount as the player types it and String.format writes it: with a decimal comma where that is usual. */
   private static double parseDouble(String text) {
     try {
-      return text == null || text.isBlank() ? Double.NaN : Double.parseDouble(text.trim());
+      if (text == null || text.isBlank()) {
+        return Double.NaN;
+      }
+      boolean decimalComma = DecimalFormatSymbols.getInstance().getDecimalSeparator() == ',';
+      return Double.parseDouble(decimalComma ? text.trim().replace(',', '.') : text.trim());
     } catch (NumberFormatException e) {
       return Double.NaN;
     }
