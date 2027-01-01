@@ -36,7 +36,37 @@ tasks.withType(Test) {
 
   def outputCache = new HashMap<TestDescriptor, List<String>>()
 
-  beforeTest { TestDescriptor descriptor -> outputCache.put(descriptor, new ArrayList()) }
+  // A test that waits forever would stop the whole run without a word. When no test has started or finished for this long,
+  // print what the test JVMs are waiting for and stop them, which fails the run.
+  long hangSeconds = Long.parseLong(project.findProperty("testHangSeconds")?.toString() ?: "180")
+  def running = Collections.synchronizedSet(new LinkedHashSet<String>())
+  def lastEvent = new java.util.concurrent.atomic.AtomicLong()
+  def watchdog = null
+  doFirst {
+    lastEvent.set(System.nanoTime())
+    watchdog = Thread.startDaemon("test-watchdog") {
+      try {
+        while (System.nanoTime() - lastEvent.get() < hangSeconds * 1_000_000_000L) Thread.sleep(1000)
+      } catch (InterruptedException ignored) {
+        return
+      }
+      println "No test started or finished for ${hangSeconds} s. Running: ${running.isEmpty() ? '(between tests)' : running.join(', ')}"
+      def jstack = new File(System.getProperty("java.home"), "bin/jstack").path
+      ProcessHandle.current().descendants().filter { it.info().command().orElse("").endsWith("java") }.forEach { jvm ->
+        println "Threads of test JVM ${jvm.pid()}:"
+        def dump = new ProcessBuilder(jstack, jvm.pid().toString()).redirectErrorStream(true).start()
+        println dump.inputStream.text
+        jvm.destroyForcibly()
+      }
+    }
+  }
+  doLast { watchdog?.interrupt() }
+
+  beforeTest { TestDescriptor descriptor ->
+    lastEvent.set(System.nanoTime())
+    running.add("${descriptor.className} > ${descriptor.name}".toString())
+    outputCache.put(descriptor, new ArrayList())
+  }
 
   onOutput { TestDescriptor descriptor, TestOutputEvent testOutputEvent ->
 
@@ -47,6 +77,8 @@ tasks.withType(Test) {
   }
 
   afterTest { TestDescriptor descriptor, TestResult result ->
+    lastEvent.set(System.nanoTime())
+    running.remove("${descriptor.className} > ${descriptor.name}".toString())
     if (result.failedTestCount > 0) {
       String output = outputCache.remove(descriptor).join(indent)
 

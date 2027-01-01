@@ -88,7 +88,7 @@ public abstract class AbstractPlainJavaFxTest extends ApplicationTest {
 
     @Data
     class ExceptionWrapper {
-      private Exception loadException;
+      private Throwable loadException;
     }
 
     ExceptionWrapper loadExceptionWrapper = new ExceptionWrapper();
@@ -104,10 +104,11 @@ public abstract class AbstractPlainJavaFxTest extends ApplicationTest {
     JavaFxUtil.runLater(() -> {
       try {
         noCatch((Callable<Object>) loader::load);
-      } catch (Exception e) {
+      } catch (Throwable e) { // an Error too (a missing native library, say), or the test would wait forever
         loadExceptionWrapper.setLoadException(e);
+      } finally {
+        latch.countDown();
       }
-      latch.countDown();
     });
     noCatch((NoCatchRunnable) latch::await);
     if (loadExceptionWrapper.getLoadException() != null) {
