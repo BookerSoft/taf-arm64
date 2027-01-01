@@ -420,6 +420,9 @@ if [ -f "$RES/wine/CX" ] && [ "$WINE" = "$WINE_APP/Contents/Resources/wine/bin/w
   if [ "${ROSETTA_ADVERTISE_AVX-unset}" = unset ]; then export ROSETTA_ADVERTISE_AVX=1
   elif [ -z "$ROSETTA_ADVERTISE_AVX" ] || [ "$ROSETTA_ADVERTISE_AVX" = 0 ]; then unset ROSETTA_ADVERTISE_AVX; fi
   CX_DEFAULT_PREFIX="$HOME/.wine-taf-cx"
+  # bin/wine is a script here, so winetricks cannot tell the architecture and would look for a wine64 that does not
+  # exist: installing DirectPlay into a new prefix failed. These two tell it where the programs are.
+  export WINE_BIN="$(dirname "$WINE")/wine.real" WINESERVER_BIN="$(dirname "$WINE")/wineserver"
 fi
 
 # The bundled wine is x86_64 and needs Rosetta 2
